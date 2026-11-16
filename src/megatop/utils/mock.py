@@ -12,7 +12,7 @@ from megatop.landscapes import AbstractLandscape
 
 from ..config import (
     CustomSATConfig,
-    ExternalNoiseMapconfig,
+    ExternalNoiseMapConfig,
     NoiseOption,
     SOConfig,
     ValidExperimentConfig,
@@ -164,7 +164,7 @@ def get_noise_experiment(
     lmax: int,
     id_sim: int = 0,
 ):
-    if type(noise_config_exp) is SOConfig:
+    if isinstance(noise_config_exp, SOConfig):
         if noise_config_exp.usev3p1:
             logger.info(
                 f"Getting noise model ({noise_config_exp.noise_option}) for {exp} using V3p1 calc"
@@ -195,7 +195,7 @@ def get_noise_experiment(
                 remove_kluge=False,
             )
 
-    elif type(noise_config_exp) is CustomSATConfig:
+    elif isinstance(noise_config_exp, CustomSATConfig):
         logger.info(
             f"Getting noise model ({noise_config_exp.noise_option}) for {exp} using v3p1 calc with customSAT"
         )
@@ -211,16 +211,16 @@ def get_noise_experiment(
             f_sky=fsky_effective, ell_max=lmax + 1, delta_ell=1, deconv_beam=False
         )
 
-    elif type(noise_config_exp) is ExternalNoiseMapconfig:
+    elif isinstance(noise_config_exp, ExternalNoiseMapConfig):
         logger.info(f"Reading noise map from {noise_config_exp.root} for {exp}.")
         fname_list = [
             noise_config_exp.root
             / f"{id_sim:04d}"
-            / f"{noise_config_exp.prefix}{int(fr):03d}{noise_config_exp.suffix}.fits"
+            / noise_config_exp.filename_template.format(id_sim=id_sim, freq=int(fr))
             for fr in noise_config_exp.default_bands
-        ]  # FIXED FILE EXTENSION
+        ]
         external_map_list = [
-            noise_config_exp.correction * hp.read_map(fname) for fname in fname_list
+            noise_config_exp.correction * hp.read_map(fname, field=None) for fname in fname_list
         ]
         return {"noise_map": external_map_list}
 
