@@ -67,7 +67,7 @@ map_sim_pars:
   cmb_seed: 1
   cmb_sim_no_pysm: true
   filter_sims: false
-  n_sim: 1
+  n_sim: 200
   r_input: 0.0
   Birefringence: 0.3
   single_cmb: false
@@ -76,8 +76,9 @@ map_sim_pars:
   TF_power_law_delta_ell: 1
   TF_power_law_index: 2.0
   passband_int: false
-  bandpass_function: use_tophat
-  tophat_width: 0.3
+  #bandpass_function: use_tophat
+  #tophat_width: 0.3
+  use_miscalibration: True
   sky_model:
   - d0
   - s0
@@ -105,7 +106,7 @@ noise_cov_pars:
   save_preprocessed_noise_maps: true
 noise_sim_pars:
   include_nhits: true
-  n_sim: 1
+  n_sim: 200
   experiments: 
     SO-SAT:
       usev3p1: True
@@ -164,24 +165,24 @@ parametric_sep_pars:
     use_preconditioner_diag: False
     use_preconditioner_pinv: False
     use_obsmat: False
-    use_calibration_matrix: False
+    use_calibration_matrix: True
     use_beam_operator: False
     use_hessienne: False
     use_hmc: False
     n_warm: 50
     n_samples: 50
-    max_iter: 100
+    max_iter: 200
   minimize_method: TNC
   minimize_options:
     disp: False
-    eps: 1.0e-12
+    eps: 1.0e-16
     ftol: 1.0e-16
     gtol: 1.0e-16
     maxiter: 200
   minimize_tol: 1.0e-25
   passband_int: false
-  use_bandpass: True
-  tophat_width: 0.3
+  use_bandpass: false
+  #tophat_width: 0.3
   use_harmonic_compsep: false
   use_megabuster: True
 
@@ -207,8 +208,8 @@ cl2r_pars:
     - -0.02
     - 1.0
     Birefringence:
-    - -1
-    - 1
+    - -10
+    - 10
   sync_marg: false
 
 fiducial_cmb:

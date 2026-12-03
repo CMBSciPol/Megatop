@@ -12,6 +12,31 @@ from megatop.utils.mock import get_Cl_CMB_model_from_manager
 from megatop.utils.plot import plot_all_Cls, plot_all_Cls_diff, freq_maps_plotter
 
 
+def find_nan_sims(manager, config):
+    """Log every sky sim whose CMB spectra or CMB noise spectra contain NaN."""
+    nan_sims = []
+    for id_sim in range(config.map_sim_pars.n_sim):
+        noise = np.load(manager.get_path_to_noise_spectra_cross_components(id_sim), allow_pickle=True)[
+            "Noise_CMBxNoise_CMB"
+        ]
+        cls = np.load(manager.get_path_to_spectra_cross_components(id_sim), allow_pickle=True)["CMBxCMB"]
+        n_nan_noise = np.isnan(noise).sum()
+        n_nan_cls = np.isnan(cls).sum()
+        if n_nan_noise or n_nan_cls:
+            nan_sims.append(id_sim)
+            logger.warning(
+                "sim %d: NaN in noise = %d/%d, NaN in Cls = %d/%d",
+                id_sim, n_nan_noise, noise.size, n_nan_cls, cls.size,
+            )
+    if nan_sims:
+        logger.warning(
+            "%d/%d sims contain NaN: %s", len(nan_sims), config.map_sim_pars.n_sim, nan_sims
+        )
+    else:
+        logger.info("No NaN found in CMB spectra or CMB noise spectra.")
+    return nan_sims
+
+
 def plot_all_noise_spectra(manager, config):
     plot_dir = manager.path_to_spectra_plots
     plot_dir.mkdir(parents=True, exist_ok=True)
@@ -247,6 +272,11 @@ def plot_all_spectra(manager, config):
 
     fsky = mask.fsky_dof(analysis_mask)  # effective DOF for error bars (Hivon w2^2/w4)
 
+    # --- debug: find where the NaN in the error bars comes from ---
+    print("fsky =", fsky, "| mask sum =", analysis_mask.sum())
+    print("NaN model EE/BB :", np.isnan(bined_Cl_cmb_model[1]).sum(), np.isnan(bined_Cl_cmb_model[2]).sum())
+    print("NaN noise EE/BB :", np.isnan(average_noise_CMB[0]).sum(), np.isnan(average_noise_CMB[-1]).sum())
+
     cosmic_var_plus_noise_EE = (bined_Cl_cmb_model[1] + average_noise_CMB[0]) * (
         2 / ((2 * bin_centre_lminlmax + 1) * config.map2cl_pars.delta_ell) / fsky
     ) ** 0.5
@@ -342,7 +372,8 @@ def plot_all_spectra(manager, config):
         ax.legend(fontsize=7)
         ax.set_title(rf"CMB {pol} spectra difference to model")
         ax.set_xscale("log")
-        ax.set_ylim(-ylim, ylim)
+        if np.isfinite(ylim) and ylim > 0:
+            ax.set_ylim(-ylim, ylim)
 
     fig_EE_debiased_diff.savefig(plot_dir / "allskysims_CMB_EE_debiased_spectra_diff_to_model.png")
     fig_BB_debiased_diff.savefig(plot_dir / "allskysims_CMB_BB_debiased_spectra_diff_to_model.png")
@@ -460,6 +491,8 @@ def main():
     plot_noise_spectra(manager, config, id_sim=id_sim)
 
     if n_sim_sky != 0:
+        logger.info("Checking sims for NaN:")
+        find_nan_sims(manager, config)
         logger.info("Plotting all spectra:")
         plot_all_spectra(manager, config)
         plot_all_noise_spectra(manager, config)

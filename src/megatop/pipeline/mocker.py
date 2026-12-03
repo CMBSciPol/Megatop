@@ -54,7 +54,7 @@ def get_noise(
         for exp in experiments_map_set:
             indices = [i for i, m in enumerate(config.map_sets) if m.exp_tag == exp]
             logger.debug(f"Applying mask for {exp} to map_sets indices {indices}")
-            _ = mock.include_hits_noise(
+            noise_freq_maps[indices] = mock.include_hits_noise(
                 noise_freq_maps[indices],
                 common_nhits_map[exp],
                 binary_mask[exp],
@@ -93,6 +93,57 @@ def get_cmb(manager: DataManager, config: Config, id_sim: int = 0) -> NDArray:
 
     logger.debug(f"CMB map has shape {cmb_map.shape}")
     return cmb_map
+
+_ANGLE_SEED_TAG = 54321
+
+
+def draw_miscalibration_angles(config: Config, id_sim: int) -> NDArray:
+    """Draw one miscalibration angle (rad) per map set from its Gaussian prior.
+
+    The seed depends on (cmb_seed, id_sim, map set name), never on the position of the
+    map set in the list: the drawn angle of a channel does not change with the MPI split.
+    """
+    import zlib
+
+    central = np.asarray(config.angle_central_value, dtype=float)  # rad
+    sigma = np.asarray(
+        [0.0 if s is None else s for s in config.angle_uncertainty], dtype=float
+    )  # rad
+
+    angles = central.copy()
+    for i_m, map_set in enumerate(config.map_sets):
+        if sigma[i_m] == 0:
+            continue  # no uncertainty: the angle is exactly the central value
+        rng = np.random.default_rng(
+            [config.map_sim_pars.cmb_seed, id_sim, _ANGLE_SEED_TAG, zlib.crc32(map_set.name.encode())]
+        )
+        angles[i_m] = central[i_m] + rng.normal(0.0, sigma[i_m])
+
+    for map_set, a, c, s in zip(config.map_sets, angles, central, sigma):
+        logger.info(
+            f"sim {id_sim} | {map_set.name}: alpha_true = {np.degrees(a):+.4f} deg "
+            f"(prior {np.degrees(c):+.4f} ± {np.degrees(s):.4f} deg)"
+        )
+    return angles
+
+
+def apply_polarization_rotation(sky: NDArray, angles: NDArray) -> NDArray:
+    """Rotate Q/U of each channel by its angle: (Q + iU) -> e^{2i alpha} (Q + iU)."""
+    c = np.cos(2 * angles)[:, None]
+    s = np.sin(2 * angles)[:, None]
+    out = sky.copy()
+    out[:, 1] = c * sky[:, 1] - s * sky[:, 2]
+    out[:, 2] = s * sky[:, 1] + c * sky[:, 2]
+    return out
+
+
+def save_true_angles(manager: DataManager, config: Config, angles: NDArray, id_sim: int) -> None:
+    """Save the drawn angles (rad), one file per map set (no collisions between MPI groups)."""
+    out_dir = manager.get_path_to_components(id_sim)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for map_set, a in zip(config.map_sets, angles):
+        np.save(out_dir / f"true_angle_{map_set.name}.npy", a)
+
 
 @function_timer("get-fg-map")
 def get_foregrounds(config: Config) -> NDArray:
@@ -366,64 +417,43 @@ def func_signal(
     sky = cmb[None, ...] + fg # + noise
 
     # apply beam and pixel window function correction
-    #with Timer("beam-freq-maps"):
-    #    for i_f, _f in enumerate(config.frequencies):
-    #        #print(f"Applying beam correction for frequency {i_f}: {config.beams[i_f]}")
-    #        sky[i_f] = mock.beam_winpix_correction(
-    #            config.nside, sky[i_f], config.beams[i_f], config.lmax
-    #        )
-
     with Timer("beam-freq-maps"):
-        beam_fl = mock.get_beam_fl(config, include_pixwin=True)
-        b0 = mock.get_beam_fl(config, include_pixwin=False)
-        b1 = mock.get_beam_fl(config, include_pixwin=True)
-        print("formes :", np.shape(b0), np.shape(b1))
-        print("rapport aux ℓ = 0, 100, 300, 500 :", np.asarray(b1)[:, [0, 100, 300, 500]] / np.asarray(b0)[:, [0, 100, 300, 500]])
+        for i_f, _f in enumerate(config.frequencies):
+            print(f"Applying beam correction for frequency {i_f}: {config.beams[i_f]}")
+            sky[i_f] = mock.beam_winpix_correction(
+                config.nside, sky[i_f], config.beams[i_f], config.lmax
+            )
 
-        sky_qu = Stokes.from_stokes(q=jnp.asarray(sky[:, 1]), u=jnp.asarray(sky[:, 2]))
-        B = BeamOperator(
-            lmax=config.lmax,
-            beam_fl=beam_fl,
-            in_structure=sky_qu.structure,
-            unobserved_pixels=np.array([], dtype=int),  # plein ciel dans le mocker
-        )
-        sky_qu_beamed = B(sky_qu)
-        sky[:, 1] = np.asarray(sky_qu_beamed.q)
-        sky[:, 2] = np.asarray(sky_qu_beamed.u)
+    #with Timer("beam-freq-maps"):
+    #    beam_fl = mock.get_beam_fl(config, include_pixwin=True)
+    #    b0 = mock.get_beam_fl(config, include_pixwin=False)
+    #    b1 = mock.get_beam_fl(config, include_pixwin=True)
+    #    print("formes :", np.shape(b0), np.shape(b1))
+    #    print("rapport aux ℓ = 0, 100, 300, 500 :", np.asarray(b1)[:, [0, 100, 300, 500]] / np.asarray(b0)[:, [0, 100, 300, 500]])
+
+    #    sky_qu = Stokes.from_stokes(q=jnp.asarray(sky[:, 1]), u=jnp.asarray(sky[:, 2]))
+    #    B = BeamOperator(
+    #        lmax=config.lmax,
+    #        beam_fl=beam_fl,
+    #        in_structure=sky_qu.structure,
+    #        unobserved_pixels=np.array([], dtype=int),  # plein ciel dans le mocker
+    #    )
+    #    sky_qu_beamed = B(sky_qu)
+    #    sky[:, 1] = np.asarray(sky_qu_beamed.q)
+    #    sky[:, 2] = np.asarray(sky_qu_beamed.u)
 
         # T : le BeamOperator ne travaille qu'en QU, on garde healpy pour T
-        for i_f in range(len(config.frequencies)):
-            sky[i_f, 0] = mock.beam_winpix_correction(
-                config.nside, sky[i_f], config.beams[i_f], config.lmax
-            )[0]
+    #    for i_f in range(len(config.frequencies)):
+    #        sky[i_f, 0] = mock.beam_winpix_correction(
+    #            config.nside, sky[i_f], config.beams[i_f], config.lmax
+    #        )[0]
 
-    sky_miscalibration = sky.copy()
-
-    for i_f, alpha in enumerate(config.angle_central_value):
-        if alpha == 0:
-           continue
-        else:
-           print(f"Applying miscalibration for frequency {i_f} with angle {alpha}")
-           sky_miscalibration[i_f, 1, :] = np.cos(2*alpha)*sky[i_f, 1, :] - np.sin(2*alpha)*sky[i_f, 2, :]
-           sky_miscalibration[i_f, 2, :] = np.sin(2*alpha)*sky[i_f, 1, :] + np.cos(2*alpha)*sky[i_f, 2, :]
-
-    # Random draw of n_freq angles centered in 0 and with uncertanty 0.1 degres
-
-    #sigma = 0.1   # incertitude en degrés
-    #angles = np.random.normal(loc=0.0, scale=sigma, size=len(config.frequencies))
-    #angles_rad = np.radians(angles)
-    #print('angles :', angles)
-    #for i_f, alpha in enumerate(angles_rad):
-    #    if alpha == 0:
-    #       continue
-    #    else:
-    #       print(f"Applying miscalibration for frequency {i_f} with angle {alpha}")
-    #       print('alpha :', alpha)
-    #       print('i_f :', i_f)
-    #       sky_miscalibration[i_f, 1, :] = np.cos(2*alpha)*sky[i_f, 1, :] - np.sin(2*alpha)*sky[i_f, 2, :]
-    #       sky_miscalibration[i_f, 2, :] = np.sin(2*alpha)*sky[i_f, 1, :] + np.cos(2*alpha)*sky[i_f, 2, :]
-
-    sky = sky_miscalibration
+    # Miscalibration: each channel is rotated by an angle drawn from its prior
+    # N(angle_central_value, angle_uncertainty), reproducible per (sim, map set).
+    if config.map_sim_pars.use_miscalibration:
+        true_angles = draw_miscalibration_angles(config, id_sim)
+        sky = apply_polarization_rotation(sky, true_angles)
+        save_true_angles(manager, config, true_angles, id_sim)
 
     # apply filtering
     #if obsmat_funcs is not None:
@@ -484,7 +514,11 @@ def process_signal(config: Config, manager: DataManager, comm: Comm):
 
     # Load necessary data
     experiments = set(m.exp_tag for m in config.map_sets)
-    binary_mask = {exp: hp.read_map(manager.path_to_binary_mask(exp)) for exp in experiments}
+    #binary_mask = {exp: hp.read_map(manager.path_to_binary_mask(exp)) for exp in experiments}
+    binary_mask = {
+        exp: hp.read_map(str(manager.path_to_binary_mask(exp)).replace(".fits", "_thr1e-6.fits"))
+        for exp in experiments
+    }
     common_nhits_map = {exp: hp.read_map(manager.path_to_common_nhits_map(exp)) for exp in experiments}
     func = partial(
         func_signal,
@@ -515,7 +549,11 @@ def process_noise(config: Config, manager: DataManager, comm: Comm):
 
     # Load necessary data
     experiments = set(m.exp_tag for m in config.map_sets)
-    binary_mask = {exp: hp.read_map(manager.path_to_binary_mask(exp)) for exp in experiments}
+    #binary_mask = {exp: hp.read_map(manager.path_to_binary_mask(exp)) for exp in experiments}
+    binary_mask = {
+        exp: hp.read_map(str(manager.path_to_binary_mask(exp)).replace(".fits", "_thr1e-6.fits"))
+        for exp in experiments
+    }
     common_nhits_map = {exp: hp.read_map(manager.path_to_common_nhits_map(exp)) for exp in experiments}
     func = partial(func_noise, manager, config, binary_mask, common_nhits_map)
 
@@ -536,7 +574,11 @@ def process_TF_sims(config: Config, manager: DataManager, comm: Comm):
 
     # Load necessary data
     experiments = set(m.exp_tag for m in config.map_sets)
-    binary_mask = {exp: hp.read_map(manager.path_to_binary_mask(exp)) for exp in experiments}
+    #binary_mask = {exp: hp.read_map(manager.path_to_binary_mask(exp)) for exp in experiments}
+    binary_mask = {
+        exp: hp.read_map(str(manager.path_to_binary_mask(exp)).replace(".fits", "_thr1e-6.fits"))
+        for exp in experiments
+    }
 
     func = partial(
         func_TF_sims,
@@ -569,7 +611,11 @@ def main_signal():
     manager.create_output_dirs(config.map_sim_pars.n_sim, config.noise_sim_pars.n_sim)
 
     experiments = set(m.exp_tag for m in config.map_sets)
-    binary_mask = {exp: hp.read_map(manager.path_to_binary_mask(exp)) for exp in experiments}
+    #binary_mask = {exp: hp.read_map(manager.path_to_binary_mask(exp)) for exp in experiments}
+    binary_mask = {
+        exp: hp.read_map(str(manager.path_to_binary_mask(exp)).replace(".fits", "_thr1e-6.fits"))
+        for exp in experiments
+    }
     common_nhits_map = {exp: hp.read_map(manager.path_to_common_nhits_map(exp)) for exp in experiments}
     func_signal(args.sim, manager, config, binary_mask, common_nhits_map)
 
@@ -589,7 +635,11 @@ def main_noise():
     manager.create_output_dirs(config.map_sim_pars.n_sim, config.noise_sim_pars.n_sim)
 
     experiments = set(m.exp_tag for m in config.map_sets)
-    binary_mask = {exp: hp.read_map(manager.path_to_binary_mask(exp)) for exp in experiments}
+    #binary_mask = {exp: hp.read_map(manager.path_to_binary_mask(exp)) for exp in experiments}
+    binary_mask = {
+    exp: hp.read_map(str(manager.path_to_binary_mask(exp)).replace(".fits", "_thr1e-6.fits"))
+    for exp in experiments
+    }
     common_nhits_map = {exp: hp.read_map(manager.path_to_common_nhits_map(exp)) for exp in experiments}
     func_noise(manager, config, binary_mask, common_nhits_map, args.sim)
 

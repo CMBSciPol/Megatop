@@ -415,10 +415,9 @@ def load_true_noise_maps(manager: DataManager, config: Config, id_sim: int | Non
     if id_sim is None:
         return None
 
-    fnames = []
-    for fname in manager.get_maps_filenames(id_sim):
-        fname = Path(fname)
-        fnames.append(fname.parent / "true_noise" / f"{fname.stem}_true_noise.fits")
+    fnames = [Path(f) for f in list(manager.get_TRUE_noise_maps_filenames(id_sim))]
+    for f in fnames:
+        print(f"[TRUE NOISE] sim {id_sim} : {f} -> existe = {f.exists()}", flush=True)
 
     if not all(f.exists() for f in fnames):
         logger.warning(f"True noise maps not found for sim {id_sim}, skipping noise propagation.")
@@ -582,7 +581,27 @@ def megabuster_comp_sep(
 
     #Get miscalibration angles prior
     #if megabuster_options["use_calibration_matrix"]:
-    angles_prior_dict = {"angle_central_value": config.angle_central_value, "angle_uncertainty": config.angle_uncertainty}
+    # Centres du prior tirés autour de la vraie valeur (sims uniquement !)
+    central = np.asarray(config.angle_central_value, dtype=float)
+    sigma   = np.asarray(config.angle_uncertainty, dtype=float)
+    #if id_sim is not None:
+    #    rng = np.random.default_rng([config.map_sim_pars.cmb_seed, id_sim, 54321])
+    #    prior_centers = central + rng.normal(0.0, sigma)
+    #    logger.info(f"sigma prior (doit être en rad) = {sigma}")
+    #    out_dir = manager.get_path_to_components(id_sim)
+    #    out_dir.mkdir(parents=True, exist_ok=True)
+    #    np.save(out_dir / "prior_centers.npy", prior_centers)
+    #    logger.info(f"sim {id_sim}: prior centers = {prior_centers}")
+    #else:
+    #    prior_centers = central   # vraies données : centre = ta mesure de calibration
+
+    prior_centers = central
+
+    angles_prior_dict = {
+        "angle_central_value": list(prior_centers),
+        "angle_uncertainty": config.angle_uncertainty,
+    }
+    #angles_prior_dict = {"angle_central_value": config.angle_central_value, "angle_uncertainty": config.angle_uncertainty}
     angles_names = [f'angle_{i}' for i in range(len(config.angle_uncertainty))]
     #if megabuster_options["use_calibration_matrix"]:
     solver_name = "ADABK0"

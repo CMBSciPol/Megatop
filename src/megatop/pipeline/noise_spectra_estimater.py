@@ -837,6 +837,8 @@ def main():
         default=10,
         help="nombre de réalisations de bruit traitées par processus fille",
     )
+    parser.add_argument("--start_sim", type=int, default=0,
+                        help="indice de la première simu de ciel à traiter")
     parser.add_argument("--analytic_only", action="store_true",
                         help="calcule seulement le bruit analytique, sans la boucle MC")
     parser.add_argument("--compare", action="store_true",
@@ -891,7 +893,7 @@ def main():
     if n_sim_sky == 0:
         noise_spectra_estimator(id_sim_sky=None, **common)
     else:
-        for i in range(n_sim_sky):
+        for i in range(args.start_sim, n_sim_sky):
             result = noise_spectra_estimator(id_sim_sky=i, **common)
             logger.info(
                 f"Finished noise spectra estimation for sky simulation {result + 1}/{n_sim_sky}"

@@ -148,27 +148,6 @@ def plot_hmc(manager: DataManager, config: Config, mc_samples, params_names=None
     plt.savefig(plot_dir / Path("triangle_plot.pdf"), bbox_inches="tight")
     plt.show()
 
-def corner_plot1(manager: DataManager, config: Config, cov_list, means_list, labels):
-
-    angle_labels = get_angle_labels(config)
-    n = cov_list[0].shape[0]
-    if labels is None:
-        labels = [f"x{i}" for i in range(n)]
-    labels = [angle_labels.get(label, label) for label in labels]
-
-    plot_dir = manager.path_to_components_plots
-    for i, (cov, mean) in enumerate(zip(cov_list, means_list)):
-        samples = np.random.multivariate_normal(mean, cov, size=100_000)
-        corner.corner(samples, labels=labels, show_titles=True,
-                      truths=mean,
-                      quantiles=[0.16, 0.5, 0.84],
-                      #smooth=1.0,
-                      #smooth1d=4.0,
-                      title_fmt=".6f",
-                      title_kwargs={"fontsize": 12})
-        plt.savefig(plot_dir / Path(f"corner_plot_sim_{i}.png"))
-        plt.close()
-
 def corner_plot2(manager: DataManager, config: Config, cov_list, means_list, labels):
 
     angle_labels = get_angle_labels(config)
@@ -295,7 +274,6 @@ def plot_compsep(manager: DataManager, config: Config, id_sim: int | None = None
             component=f"{comp_names[c]} true noise post-compsep",
         )
 
-
 def plot_compsep_stats(manager: DataManager, config: Config):
     if config.map_sim_pars.n_sim == 0 or config.map_sim_pars.n_sim is None:
         logger.info("No sky simulations, skipping component separation statistics plotter.")
@@ -341,6 +319,27 @@ def plot_compsep_stats(manager: DataManager, config: Config):
     compsep_results_params[:, angle_col_idx] *= 180.0 / np.pi
     param_res_list[:, angle_col_idx] *= 180.0 / np.pi
 
+    # Error on the angles: alpha_hat - alpha_true, per sim and per channel.
+    # angle_i <-> config.map_sets[i]; the true angles (rad) are written by the mocker
+    # in components/{id_sim:04d}/true_angle_{map_set.name}.npy.
+    true_angles_deg = np.zeros((config.map_sim_pars.n_sim, len(angle_col_idx)))
+    missing_true = False
+    for sky_sims_id in range(config.map_sim_pars.n_sim):
+        sim_dir = manager.get_path_to_components(sky_sims_id)
+        for j, col in enumerate(angle_col_idx):
+            i_ms = int(str(params_names[col]).split("_")[1])
+            fname = sim_dir / f"true_angle_{config.map_sets[i_ms].name}.npy"
+            if fname.exists():
+                true_angles_deg[sky_sims_id, j] = np.degrees(np.load(fname))
+            else:
+                missing_true = True
+    if missing_true:
+        logger.warning(
+            "Some true_angle_*.npy files are missing: alpha_true is taken as 0 for them "
+            "(simulations generated without drawing the angles)."
+        )
+    angle_errors = compsep_results_params[:, angle_col_idx] - true_angles_deg
+
     logger.info(
         f"Component sepatation converged successfully for of {100 * convergence_count / config.map_sim_pars.n_sim:.2f}% the maps."
     )
@@ -360,7 +359,13 @@ def plot_compsep_stats(manager: DataManager, config: Config):
     }
 
     for i, (ax, param_name) in enumerate(zip(axes, params_names, strict=False)):
-        data = compsep_results_params[:, i]
+        is_angle = str(param_name).startswith("angle")
+
+        # angles: histogram of the error alpha_hat - alpha_true; other params: the estimate
+        if is_angle:
+            data = angle_errors[:, angle_col_idx.index(i)]
+        else:
+            data = compsep_results_params[:, i]
 
         ax.hist(data, bins=25, histtype="step", density=False, color="darkblue")
 
@@ -369,20 +374,22 @@ def plot_compsep_stats(manager: DataManager, config: Config):
 
         ax.axvline(mean_param, color="mediumvioletred", linestyle="-", linewidth=1.5)
 
-        is_angle = str(param_name).startswith("angle")
         unit_suffix = r"^\circ" if is_angle else ""
         display_label = label_map.get(param_name, param_name)
         title_label = display_label.replace("_", r"\_") if is_angle else display_label.strip("$")
 
         ax.grid(True, linestyle="--", color="lightgrey", alpha=0.7)
-        ax.set_xlabel(display_label + (" [deg]" if is_angle else ""), fontsize=9)
+        if is_angle:
+            ax.set_xlabel(r"$\hat\alpha - \alpha_{\rm true}$ " + f"{display_label} [deg]", fontsize=9)
+        else:
+            ax.set_xlabel(display_label, fontsize=9)
         ax.set_ylabel("Counts", fontsize=9)
         ax.tick_params(axis="both", labelsize=7)
 
-        # Titre sur deux lignes + police réduite pour éviter le chevauchement
+        # Titre : biais ± incertitude réelle (std sur les sims)
         title = (
             rf"${title_label}$" + "\n"
-            + rf"${mean_param:.3f}{unit_suffix} \pm {std_param:.5f}{unit_suffix}$"
+            + rf"${mean_param:.3f}{unit_suffix} \pm {std_param:.4f}{unit_suffix}$"
         )
         ax.set_title(title, fontsize=8)
 
@@ -397,7 +404,6 @@ def plot_compsep_stats(manager: DataManager, config: Config):
         plot_hmc(manager, config, mc_samples, params_names)
 
     return
-
 
 def main():
     parser = argparse.ArgumentParser(description="Plotter for component separation output")
@@ -422,7 +428,6 @@ def main():
     with Timer("comp-sep-plotter"):
         plot_compsep(manager, config, id_sim=id_sim)
         plot_compsep_stats(manager, config)
-
 
 if __name__ == "__main__":
     main()

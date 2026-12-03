@@ -421,6 +421,7 @@ class MapSimConfig(StrictModel):
     passband of relative width tophat_width around its freq_tag."""
     tophat_width: float = 0.3
     """Relative width of the top-hat passbands, used when bandpass_function is "use_tophat"."""
+    use_miscalibration: bool = False
     DEBUG_noEmodes: bool = False
     """Debuging param: sets EE and TE CMB power spectra to 0 in the mocker, in particular in the mock.get_Cl_CMB_model_from_manager() function"""
 

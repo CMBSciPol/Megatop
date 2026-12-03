@@ -9,9 +9,89 @@ from matplotlib import pyplot as plt
 from megatop import Config, DataManager
 from megatop.config import NoiseOption
 from megatop.pipeline.cl2r_estimater import Cl_CMB_model, compute_generic_Cl
-from megatop.plot.r_stats_plotter import get_params_statistics
 from megatop.utils import logger
 from megatop.utils.binning import load_nmt_binning
+
+
+# ---------------------------------------------------------------------------
+# Selection of the sims kept in the plots and statistics
+# ---------------------------------------------------------------------------
+# Outlier cuts on the mean of each sim's chain: {param_name: (min, max)}, None = no bound.
+# A sim whose chain mean falls outside one of these ranges is excluded.
+OUTLIER_CUTS = {
+    "r": (None, 0.01),
+    "A_{lens}": (None, 1.5),
+    "Birefringence": (-5.0, 5.0),
+}
+
+
+def get_good_sims(manager: DataManager, config: Config) -> list[int]:
+    """Return the sky sims whose MCMC chain exists and is finite, and whose chain
+    means are within OUTLIER_CUTS.
+    Excluded sims are logged with the reason."""
+    n_sim_sky = config.map_sim_pars.n_sim
+    good_sims = []
+    excluded = {}
+    for id_sim in range(n_sim_sky):
+        # 1) MCMC chain exists and is finite
+        chains, names = load_chains(manager, id_sim)
+        if chains is None:
+            excluded[id_sim] = "MCMC chain file not found"
+            continue
+        if not np.all(np.isfinite(chains)):
+            excluded[id_sim] = "NaN/Inf in MCMC chain"
+            continue
+
+        # 2) Outliers: chain mean outside the allowed range
+        reasons = []
+        for name, (vmin, vmax) in OUTLIER_CUTS.items():
+            if name not in names:
+                continue
+            mean = np.mean(chains[:, names.index(name)])
+            if (vmin is not None and mean < vmin) or (vmax is not None and mean > vmax):
+                reasons.append(f"<{name}> = {mean:.3f} outside [{vmin}, {vmax}]")
+        if reasons:
+            excluded[id_sim] = "outlier: " + ", ".join(reasons)
+            continue
+
+        good_sims.append(id_sim)
+
+    for id_sim, reason in excluded.items():
+        logger.warning(f"Excluding id_sim={id_sim}: {reason}")
+    logger.info(
+        f"{len(good_sims)}/{n_sim_sky} sims kept, {len(excluded)} excluded: {sorted(excluded)}"
+    )
+    return good_sims
+
+
+def load_chains(manager: DataManager, id_sim: int):
+    """Load a MCMC chain as a 2D array (n_samples, n_params) and its parameter names."""
+    fname_chains = manager.get_path_to_mcmc_chains(id_sim)
+    try:
+        with np.load(fname_chains, allow_pickle=True) as mcmc:
+            chains = np.asarray(mcmc["mcmc_chains"])
+            param_names = list(mcmc["param_names"])
+    except FileNotFoundError:
+        return None, None
+    return chains.reshape(-1, chains.shape[-1]), param_names
+
+
+def compute_params_statistics(chains_list, param_names) -> dict:
+    """Same statistics as shown in the legend, computed on the kept sims only:
+    mean = <<chain>_step>_sims, mean_of_std = <sigma(chain)_step>_sims,
+    std_of_mean = sigma(<chain>_step)_sims."""
+    stats_params_dict = {}
+    for j, name in enumerate(param_names):
+        mean_per_sim = np.array([np.mean(c[:, j]) for c in chains_list])
+        std_per_sim = np.array([np.std(c[:, j]) for c in chains_list])
+        stats_params_dict[name] = {
+            "mean": np.mean(mean_per_sim),
+            "mean_of_std": np.mean(std_per_sim),
+            "std_of_mean": np.std(mean_per_sim),
+            "mean_per_sim": mean_per_sim,
+            "std_per_sim": std_per_sim,
+        }
+    return stats_params_dict
 
 
 def add_error_bars_to_getdist_plot(gd_plot, stats_params_dict):
@@ -96,45 +176,27 @@ def add_error_bars_to_getdist_plot(gd_plot, stats_params_dict):
             )
 
 
-def plot_all_cornerplots(manager: DataManager, config: Config):
-    """Plot corner plot resulting from the MCMC for all sky realizations."""
+def plot_all_cornerplots(manager: DataManager, config: Config, good_sims: list[int]):
+    """Plot corner plot resulting from the MCMC for all (kept) sky realizations."""
     # Load true parameters:
     r_sim = config.map_sim_pars.r_input
     A_lens_sim = config.map_sim_pars.A_lens
     Birefringence = config.map_sim_pars.Birefringence
-    n_sim_sky = config.map_sim_pars.n_sim
 
     all_samples = []
+    all_chains = []
+    param_names = None
+    for id_sim in good_sims:
+        chains, names = load_chains(manager, id_sim)
+        if param_names is None:
+            param_names = names
+        all_chains.append(chains)
+        all_samples.append(MCSamples(samples=chains, names=names, labels=names))
 
-    # colors = (
-    #     [plt.cm.plasma(0.5)]
-    #     if n_sim_sky == 1
-    #     else [plt.cm.plasma(i / (n_sim_sky - 1)) for i in range(n_sim_sky)]
-    # )
-
-    for id_sim in range(n_sim_sky):
-        try:
-            # TODO: cleaner test, flag?
-            fname_chains = manager.get_path_to_mcmc_chains(id_sim)
-            # binning_info = np.load(manager.path_to_binning, allow_pickle=True)
-            # ls_bins_lminlmax_idx = binning_info["bin_index_lminlmax"]
-            # Cl_CMBxCMB_BB_est = np.load(manager.get_path_to_spectra_cross_components(id_sim))["CMBxCMB"][3][ls_bins_lminlmax_idx]
-            # Nl_CMBxCMB_BB_est = np.load(manager.get_path_to_noise_spectra_cross_components(id_sim))["Noise_CMBxNoise_CMB"][3][ls_bins_lminlmax_idx]
-            # if np.any(Cl_CMBxCMB_BB_est<0) or np.any(Nl_CMBxCMB_BB_est<0):
-            #     logger.error(f"negative bins in Cl CMB or Nl, skipping id_sim={id_sim} in plot_all_cornerplots")
-            # else:
-            mcmc = np.load(fname_chains, allow_pickle=True)
-            chains = mcmc["mcmc_chains"]
-            param_names = mcmc["param_names"]
-
-            samples = MCSamples(
-                samples=chains,
-                names=param_names,
-                labels=param_names,
-            )
-            all_samples.append(samples)
-        except FileNotFoundError:
-            logger.warning(f"MCMC chain file not found for id_sim={id_sim} at Path:{fname_chains}")
+    n_kept = len(all_samples)
+    if n_kept == 0:
+        logger.error("No valid sim left, skipping plot_all_cornerplots")
+        return
 
     # Make plot:
     gd_plot = plots.get_subplot_plotter(width_inch=8)
@@ -142,23 +204,20 @@ def plot_all_cornerplots(manager: DataManager, config: Config):
     gd_plot.settings.line_labels = False
     gd_plot.settings.alpha_filled_add = 0.4
     gd_plot.settings.alpha_factor_contour_lines = 0.4
-    gd_plot.settings.line_styles = ["-"] * n_sim_sky
+    gd_plot.settings.line_styles = ["-"] * n_kept
 
     gd_plot.triangle_plot(
         all_samples,
         filled=False,
         legend_loc=None,
-        legend_labels=[None] * n_sim_sky,
-        line_args=[{"lw": 1.0, "color": "darkblue", "alpha": 0.4} for i in range(n_sim_sky)],
-        # line_args=[{"lw": 1.0, "color": colors[i]} for i in range(n_sim_sky)],
-        contour_colors=["darkblue"] * n_sim_sky,
-        contour_args=[{"lw": 1.0, "color": "darkblue", "alpha": 0.4} for i in range(n_sim_sky)],
-        # contour_colors=colors,
-        markers={"r": r_sim, "A_{lens}": A_lens_sim,"Birefringence": Birefringence},
+        legend_labels=[None] * n_kept,
+        line_args=[{"lw": 1.0, "color": "darkblue", "alpha": 0.4} for i in range(n_kept)],
+        contour_colors=["darkblue"] * n_kept,
+        contour_args=[{"lw": 1.0, "color": "darkblue", "alpha": 0.4} for i in range(n_kept)],
+        markers={"r": r_sim, "A_{lens}": A_lens_sim, "Birefringence": Birefringence},
     )
 
-    stats_params_dict = get_params_statistics(manager, config)
-
+    stats_params_dict = compute_params_statistics(all_chains, param_names)
     add_error_bars_to_getdist_plot(gd_plot, stats_params_dict)
 
     # Save figure:
@@ -200,7 +259,7 @@ def plot_single_cornerplot(manager: DataManager, config: Config, id_sim: int | N
         legend_loc="upper right",
         line_args=[{"lw": 1.5, "color": "darkblue"}],
         contour_colors=["darkblue"],
-        markers={"r": r_sim, "A_{lens}": A_lens_sim,"Birefringence": Birefringence},
+        markers={"r": r_sim, "A_{lens}": A_lens_sim, "Birefringence": Birefringence},
     )
 
     # Save figure:
@@ -395,9 +454,11 @@ def plot_spectra_comparison(manager: DataManager, config: Config, id_sim: int | 
     plt.savefig(plot_dir / f"spectra_comparison_skysim{id_sim}.png", bbox_inches="tight")
     plt.clf()
 
+
 def plot_mean_cornerplot(
     manager: DataManager,
     config: Config,
+    good_sims: list[int],
     recenter: bool = False,
     max_total_samples: int = 200_000,
     seed: int = 0,
@@ -405,34 +466,29 @@ def plot_mean_cornerplot(
     r_sim = config.map_sim_pars.r_input
     A_lens_sim = config.map_sim_pars.A_lens
     Birefringence = config.map_sim_pars.Birefringence
-    n_sim_sky = config.map_sim_pars.n_sim
 
     # Budget fixe : même nombre de points par simulation -> poids égaux implicites
-    n_per_sim = max(1, max_total_samples // max(n_sim_sky, 1))
+    n_per_sim = max(1, max_total_samples // max(len(good_sims), 1))
     rng = np.random.default_rng(seed)
 
-    all_chains = []
+    all_chains = []      # sous-échantillonnées, pour le corner plot
+    full_chains = []     # complètes, pour les statistiques
     param_names = None
-    for id_sim in range(n_sim_sky):
-        fname_chains = manager.get_path_to_mcmc_chains(id_sim)
-        try:
-            with np.load(fname_chains, allow_pickle=True) as mcmc:
-                chains = np.asarray(mcmc["mcmc_chains"])
-                if param_names is None:
-                    param_names = list(mcmc["param_names"])
-        except FileNotFoundError:
-            logger.warning(f"MCMC chain file not found for id_sim={id_sim} at Path:{fname_chains}")
-            continue
-
-        chains = chains.reshape(-1, chains.shape[-1])
+    for id_sim in good_sims:
+        chains, names = load_chains(manager, id_sim)
+        if param_names is None:
+            param_names = names
+        full_chains.append(chains)
         idx = rng.choice(len(chains), size=min(n_per_sim, len(chains)), replace=False)
-        all_chains.append(chains[idx].copy())  # copy() pour libérer la chaîne complète
-        del chains
+        all_chains.append(chains[idx].copy())
 
     n_found = len(all_chains)
     if n_found == 0:
-        logger.error("Aucune chaîne MCMC trouvée, skipping plot_mean_cornerplot")
+        logger.error("Aucune chaîne MCMC valide, skipping plot_mean_cornerplot")
         return
+
+    stats_params_dict = compute_params_statistics(full_chains, param_names)
+    del full_chains
 
     if recenter:
         global_mean = np.mean([c.mean(axis=0) for c in all_chains], axis=0)
@@ -446,7 +502,6 @@ def plot_mean_cornerplot(
         ignore_rows=0,
     )
     del all_chains
-
 
     # Make plot:
     gd_plot = plots.get_subplot_plotter(width_inch=8)
@@ -462,7 +517,6 @@ def plot_mean_cornerplot(
         markers={"r": r_sim, "A_{lens}": A_lens_sim, "Birefringence": Birefringence},
     )
 
-    stats_params_dict = get_params_statistics(manager, config)
     add_error_bars_to_getdist_plot(gd_plot, stats_params_dict)
 
     # Save figure:
@@ -489,12 +543,17 @@ def main():
     if n_sim_sky == 0:
         id_sim = None
     else:
-        id_sim = 0
+        good_sims = get_good_sims(manager, config)
+        if not good_sims:
+            logger.error("No converged sim with a valid MCMC chain, nothing to plot")
+            return
+        # Single-sim plots on the first kept sim (0 if it converged)
+        id_sim = good_sims[0]
         logger.info(f"Plotting for sky simulation #{id_sim}")
-        plot_mean_cornerplot(manager, config)
+        plot_mean_cornerplot(manager, config, good_sims)
         plot_single_cornerplot(manager, config, id_sim=id_sim)
         plot_spectra_comparison(manager, config, id_sim=id_sim)
-        plot_all_cornerplots(manager, config)
+        plot_all_cornerplots(manager, config, good_sims)
 
 
 if __name__ == "__main__":

@@ -145,6 +145,7 @@ def _harmonic_nl_contrib(
         exp: hp.read_map(manager.path_to_analysis_mask(exp), dtype=np.float64) for exp in experiments
     }
     #mask_analysis = {hp.read_map(manager.path_to_joint_analysis_mask, dtype=np.float64)}
+    
 
     if config.parametric_sep_pars.harmonic_delta_ell != 1:
 
