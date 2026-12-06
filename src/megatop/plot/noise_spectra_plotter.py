@@ -12,6 +12,104 @@ from megatop.utils.mock import get_Cl_CMB_model_from_manager
 from megatop.utils.plot import plot_all_Cls, plot_all_Cls_diff
 
 
+def plot_summary_forward_model(manager, config):
+    plot_dir = manager.path_to_spectra_plots
+
+    binning_info = np.load(manager.path_to_binning, allow_pickle=True)
+    bin_centre_lminlmax = binning_info["bin_centre_lminlmax"]
+    bin_index_lminlmax = binning_info["bin_index_lminlmax"]
+
+    nmt_bins = load_nmt_binning(manager)
+    Cl_cmb_model = get_Cl_CMB_model_from_manager(manager)[:, : config.lmax + 1]
+
+    bined_Cl_cmb_model = nmt_bins.bin_cell(Cl_cmb_model)[:, bin_index_lminlmax]
+    bined_Cl_cmb_model_namaster = np.array(
+        [bined_Cl_cmb_model[1], bined_Cl_cmb_model[4], bined_Cl_cmb_model[4], bined_Cl_cmb_model[2]]
+    )
+    del bined_Cl_cmb_model
+
+    fig_summary, ax_summary = plt.subplots(2, 4, figsize=(24, 16))
+    XY_label_list = ["EE", "EB", "BE", "BB"]
+    for id_sim in range(config.map_sim_pars.n_sim):
+        try:
+            fname_noise_Cls = manager.get_path_to_noise_spectra_cross_components(id_sim)
+            fname_all_Cls = manager.get_path_to_spectra_cross_components(id_sim)
+            path = manager.get_path_to_spectra(id_sim)
+            fname_Cl_effective_TF = path / Path("Cl_effective_TF_normalized.npy")
+
+            all_noise_Cls = np.load(fname_noise_Cls, allow_pickle=True)
+            all_Cls = np.load(fname_all_Cls, allow_pickle=True)
+            effective_TF_CMB = np.load(fname_Cl_effective_TF)[0, 0]
+
+            tr_raw_Cl_effective_TF_Clmodel = np.einsum(
+                "ebl,bl->el", effective_TF_CMB[..., bin_index_lminlmax], bined_Cl_cmb_model_namaster
+            )
+            TFmodel_plus_noise = (
+                tr_raw_Cl_effective_TF_Clmodel
+                + all_noise_Cls["Noise_CMBxNoise_CMB"][:, bin_index_lminlmax]
+            )
+
+            cmb_cls = all_Cls["CMBxCMB"][:, bin_index_lminlmax]
+
+            for i in range(4):
+                ax_summary[0, i].plot(
+                    bin_centre_lminlmax,
+                    cmb_cls[i],
+                    label=f"Estimated CMB {XY_label_list[i]} (noisy)" if id_sim == 0 else None,
+                    linestyle="-",
+                    color="darkblue",
+                    alpha=0.2,
+                )
+
+                ax_summary[0, i].plot(
+                    bin_centre_lminlmax,
+                    TFmodel_plus_noise[i],
+                    label=f"TF(model CMB) + noise, {XY_label_list[i]}" if id_sim == 0 else None,
+                    linestyle="--",
+                    color="green",
+                    alpha=0.2,
+                )
+
+                ax_summary[1, i].plot(
+                    bin_centre_lminlmax,
+                    cmb_cls[i] - TFmodel_plus_noise[i],
+                    label=f"Estimated CMB - TF(model CMB) - noise, {XY_label_list[i]}"
+                    if id_sim == 0
+                    else None,
+                    linestyle="--",
+                    color="green",
+                    alpha=0.2,
+                )
+        except FileNotFoundError:
+            logger.warning(
+                f"Noise Spectra OR All_Spectra OR TF file not found for id_sim={id_sim} at Path:{fname_noise_Cls} or {fname_all_Cls}"
+            )
+    lmax_cosmo = config.cl2r_pars.lmax_cosmo_analysis or config.lmax
+
+    for i in range(4):
+        ax_summary[1, i].axhline(0, color="black", linestyle="--", linewidth=1)
+        ax_summary[0, i].set_title(rf"CMB {XY_label_list[i]}")
+        ax_summary[1, i].set_title(rf"CMB {XY_label_list[i]} - TF(model) - noise")
+
+        for j in range(2):
+            ax_summary[j, i].set_xlabel(r"$\ell$")
+            ax_summary[j, i].set_ylabel(rf"$C_{{\ell}}^{{{XY_label_list[i]}}}$")
+            ax_summary[j, i].axvline(
+                lmax_cosmo,
+                color="gray",
+                linestyle=":",
+                linewidth=1,
+                label=rf"$\ell_{{max}}^{{cosmo}}={lmax_cosmo}$",
+            )
+            ax_summary[j, 2].legend(fontsize=7)
+            ax_summary[j, i].set_xscale("log")
+            ax_summary[j, i].set_yscale("linear" if j == 1 or i == 1 or i == 2 else "log")
+
+    fig_summary.tight_layout()
+    fig_summary.savefig(plot_dir / "TFforward_summary_all_spectra.png")
+    plt.close(fig_summary)
+
+
 def plot_all_noise_spectra(manager, config):
     plot_dir = manager.path_to_spectra_plots
     plot_dir.mkdir(parents=True, exist_ok=True)
@@ -598,9 +696,9 @@ def plot_all_spectra(manager, config):
 
     for i in range(4):
         ax_summary[2, i].axhline(0, color="black", linestyle="--", linewidth=1)
-        ax_summary[j, i].set_title(rf"CMB {label_namaster[i]}")
-        ax_summary[j, i].set_title(rf"CMB {label_namaster[i]} debiased")
-        ax_summary[j, i].set_title(rf"CMB {label_namaster[i]} debiased - model")
+        ax_summary[0, i].set_title(rf"CMB {label_namaster[i]}")
+        ax_summary[1, i].set_title(rf"CMB {label_namaster[i]} debiased")
+        ax_summary[2, i].set_title(rf"CMB {label_namaster[i]} debiased - model")
 
         for j in range(3):
             ax_summary[j, i].set_xlabel(r"$\ell$")
@@ -751,6 +849,8 @@ def main():
         logger.info("Plotting all spectra:")
         plot_all_spectra(manager, config)
         plot_all_noise_spectra(manager, config)
+        if config.cl2r_pars.DEBUG_forward_model_TF:
+            plot_summary_forward_model(manager, config)
 
 
 if __name__ == "__main__":
