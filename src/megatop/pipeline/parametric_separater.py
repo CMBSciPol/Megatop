@@ -43,7 +43,7 @@ def check_negative_inv_N_ell_b4_compsep(inv_Nell, harmonic_ell_min=0):
     )
 
     if ell_min > harmonic_ell_min:
-        logger.warning(
+        logger.info(
             f"Negative inverse noise covariance found at ell < {harmonic_ell_min}, first ell with no negatives above: {ell_min}, you could use a lower harmonic ell_min based on the noise_covariance alone and have access to more modes."
         )
 
@@ -107,7 +107,9 @@ def get_and_format_inv_Nl(manager: DataManager, config: Config):
     return inv_Cl_from_maps_diag.T
 
 
-def get_and_format_inv_Nl_with_cross(manager: DataManager, lmin: int = 0):
+def get_and_format_inv_Nl_with_cross(
+    manager: DataManager, lmin: int = 0, put_negative_to_zero: bool = False
+):
     """
     Loads noise Cl estimated from noise map simulations.
     Makes sure that there is a value for each ell by adding concatenating 0 up to ell_min
@@ -154,6 +156,10 @@ def get_and_format_inv_Nl_with_cross(manager: DataManager, lmin: int = 0):
         invNl_diag_QU_diagfreq[:, 1, i, i] = inv_ClEBmatrix[i, 0, 0]
         invNl_diag_QU_diagfreq[:, 2, i, i] = inv_ClEBmatrix[i, 1, 1]
 
+    if put_negative_to_zero:
+        inv_ClEBmatrix[np.where(inv_ClEBmatrix < 0)] = 0
+        invNl_diag_QU_diagfreq[np.where(invNl_diag_QU_diagfreq < 0)] = 0
+
     return inv_ClEBmatrix, invNl_diag_QU_diagfreq
 
 
@@ -184,12 +190,15 @@ def harmonic_comp_sep_interface(manager: DataManager, config: Config, id_sim: in
     # if use_cross_test and config.pre_proc_pars.correct_for_TF:
 
     invN_with_cross, invN_with_cross_diagQU_diagfreq = get_and_format_inv_Nl_with_cross(
-        manager, lmin=config.parametric_sep_pars.harmonic_lmin
+        manager,
+        lmin=30,
+        put_negative_to_zero=True,  # config.parametric_sep_pars.harmonic_lmin
+    )
+    check_negative_inv_N_ell_b4_compsep(
+        invN_with_cross_diagQU_diagfreq,
+        harmonic_ell_min=30,  # config.parametric_sep_pars.harmonic_lmin
     )
 
-    check_negative_inv_N_ell_b4_compsep(
-        invN_with_cross_diagQU_diagfreq, harmonic_ell_min=config.parametric_sep_pars.harmonic_lmin
-    )
     invN_compsep = invN_with_cross_diagQU_diagfreq
     invN_with_cross_full, _ = get_and_format_inv_Nl_with_cross(manager, lmin=0)
     # import IPython; IPython.embed()
@@ -292,15 +301,15 @@ def harmonic_comp_sep_interface(manager: DataManager, config: Config, id_sim: in
     # invNlm = np.array([invN[ell_, 1:, :, :] for ell_ in ell_em])
     invNlm = np.array([invN_with_cross_diagQU_diagfreq[ell_, 1:, :, :] for ell_ in ell_em])
 
-    AtNA_ = np.einsum("cf,lmfn,nk->lmck", A_maxL.T, invNlm, A_maxL)
-    check_invAtNA = np.zeros_like(AtNA_)
-    check_invAtNA[np.where(AtNA_ != np.zeros((3, 3)))[0]] = np.linalg.inv(
-        AtNA_[np.where(AtNA_ != np.zeros((3, 3)))[0]]
-    )
-    print(
-        "Check invAtNA difference:", np.max(np.abs(check_invAtNA[:, ::3] - res.invAtNA_alm))
-    )  # the [:,::3] is to select only the E and B components, since the TT component is not used in the harmonic compsep
-    print("Allclose invAtNA difference:", np.allclose(check_invAtNA[:, ::3], res.invAtNA_alm))
+    # AtNA_ = np.einsum("cf,lmfn,nk->lmck", A_maxL.T, invNlm, A_maxL)
+    # check_invAtNA = np.zeros_like(AtNA_)
+    # check_invAtNA[np.where(AtNA_ != np.zeros((3, 3)))[0]] = np.linalg.inv(
+    #     AtNA_[np.where(AtNA_ != np.zeros((3, 3)))[0]]
+    # )
+    # print(
+    #     "Check invAtNA difference:", np.max(np.abs(check_invAtNA[:, ::3] - res.invAtNA_alm))
+    # )  # the [:,::3] is to select only the E and B components, since the TT component is not used in the harmonic compsep
+    # print("Allclose invAtNA difference:", np.allclose(check_invAtNA[:, ::3], res.invAtNA_alm))
 
     W_maxL_lm_real = (res.invAtNA_alm @ A_maxL.T @ invNlm).T
     W_maxL_lm = _r_to_c_alms(W_maxL_lm_real)
@@ -357,6 +366,75 @@ def harmonic_comp_sep_interface(manager: DataManager, config: Config, id_sim: in
 
         res.W_maxL_lm = W_maxL_lm_cross
         res.W_maxL_lm_real = W_maxL_lm_real_cross
+
+        """COMPUTING W in ell space WITH cross-spectra"""
+        AtNA_cross_ell = np.einsum("cf,febl,fk->lebck", A_maxL.T, invN_with_cross_full, A_maxL)
+        inv_AtNA_cross_ell = np.zeros_like(AtNA_cross_ell)
+        inv_AtNA_cross_ell[2:] = np.linalg.inv(AtNA_cross_ell[2:])
+
+        W_maxL_ell_cross = np.einsum(
+            "lebck,kf,fbdl->ledcf", inv_AtNA_cross_ell, A_maxL.T, invN_with_cross_full
+        )
+        res.W_maxL_ell_cross = W_maxL_ell_cross
+
+        arr = AtNA_cross_ell.copy()
+        AtNA_cross_ell_EBcompcomp_index = arr.transpose(0, 1, 3, 2, 4).reshape(arr.shape[0], 6, 6)
+        inv_AtNA_cross_ell_EBcompcomp_index = np.zeros_like(AtNA_cross_ell_EBcompcomp_index)
+        inv_AtNA_cross_ell_EBcompcomp_index[2:] = np.linalg.inv(
+            AtNA_cross_ell_EBcompcomp_index[2:]
+        )  # avoiding ell=0 and ell=1 which are just 0
+        inv_AtNA_cross_ell_EBcompcomp_index_copy = inv_AtNA_cross_ell_EBcompcomp_index.copy()
+        inv_AtNA_cross_ell_EBcompcomp_index_back_index = (
+            inv_AtNA_cross_ell_EBcompcomp_index_copy.reshape(
+                inv_AtNA_cross_ell_EBcompcomp_index_copy.shape[0], 2, 3, 2, 3
+            ).transpose(0, 1, 3, 2, 4)
+        )
+        # import IPython; IPython.embed()
+        invN_with_cross_full_flatEB = np.zeros(
+            (invN_with_cross_full.shape[0], 4, invN_with_cross_full.shape[-1])
+        )
+        invN_with_cross_full_flatEB[:, 0] = invN_with_cross_full[:, 0, 0]
+        invN_with_cross_full_flatEB[:, 3] = invN_with_cross_full[:, 1, 1]
+        invN_with_cross_full_flatEB[:, 1] = invN_with_cross_full[:, 0, 1]
+        invN_with_cross_full_flatEB[:, 2] = invN_with_cross_full[:, 1, 0]
+
+        inv_AtNA_cross_ell_EBcompcomp_index_back_index_flatEB = np.zeros(
+            (
+                inv_AtNA_cross_ell_EBcompcomp_index_back_index.shape[0],
+                4,
+                inv_AtNA_cross_ell_EBcompcomp_index_back_index.shape[-2],
+                inv_AtNA_cross_ell_EBcompcomp_index_back_index.shape[-1],
+            )
+        )
+        inv_AtNA_cross_ell_EBcompcomp_index_back_index_flatEB[:, 0] = (
+            inv_AtNA_cross_ell_EBcompcomp_index_back_index[:, 0, 0]
+        )
+        inv_AtNA_cross_ell_EBcompcomp_index_back_index_flatEB[:, 3] = (
+            inv_AtNA_cross_ell_EBcompcomp_index_back_index[:, 1, 1]
+        )
+        inv_AtNA_cross_ell_EBcompcomp_index_back_index_flatEB[:, 1] = (
+            inv_AtNA_cross_ell_EBcompcomp_index_back_index[:, 0, 1]
+        )
+        inv_AtNA_cross_ell_EBcompcomp_index_back_index_flatEB[:, 2] = (
+            inv_AtNA_cross_ell_EBcompcomp_index_back_index[:, 1, 0]
+        )
+        # W_maxL_ell_cross_EBcompcomp_index = np.einsum('lebck,kf,fbdl->ledcf', inv_AtNA_cross_ell_EBcompcomp_index, A_maxL.T, invN_with_cross_full)
+        W_maxL_ell_cross_EBcompcomp_index_and_back = np.einsum(
+            "lebck,kf,fbdl->ledcf",
+            inv_AtNA_cross_ell_EBcompcomp_index_back_index,
+            A_maxL.T,
+            invN_with_cross_full,
+        )
+        W_maxL_ell_cross_EBcompcomp_index_and_back_flatEB = np.einsum(
+            "leck,kf,fbl->lebcf",
+            inv_AtNA_cross_ell_EBcompcomp_index_back_index_flatEB,
+            A_maxL.T,
+            invN_with_cross_full_flatEB,
+        )
+        res.W_maxL_ell_cross_EBcompcomp_index_and_back = W_maxL_ell_cross_EBcompcomp_index_and_back
+        res.W_maxL_ell_cross_EBcompcomp_index_and_back_flatEB = (
+            W_maxL_ell_cross_EBcompcomp_index_and_back_flatEB
+        )
 
     compute_alm_from_W_crossQU = True
     if compute_alm_from_W_crossQU and use_cross_test_after:
