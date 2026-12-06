@@ -93,14 +93,18 @@ def spectra_estimation(manager: DataManager, config: Config, id_sim: int):
             n_iter=config.map2cl_pars.n_iter_namaster,
             lmax=config.lmax,
         )
-
+    # import IPython; IPython.embed()
     if (
-        config.pre_proc_pars.correct_for_TF and config.parametric_sep_pars.use_harmonic_compsep
-    ) and not config.parametric_sep_pars.alm2map:
+        (config.pre_proc_pars.correct_for_TF and config.parametric_sep_pars.use_harmonic_compsep)
+        and not config.parametric_sep_pars.alm2map
+    ) or config.cl2r_pars.DEBUG_forward_model_TF:
         logger.info("Computing effective Transfer Function after component separation")
         transfer_freq = []
         for tf_path in manager.get_TF_filenames():
             transfer = np.load(tf_path, allow_pickle=True)["full_tf"]
+            logger.info("USING TRANSPOSE TRASNFER FUNCTIONS")
+            transfer = transfer.swapaxes(1, 0)
+
             transfer_freq.append(transfer)
         transfer_freq = np.array(transfer_freq)
         W_maxL = np.load(manager.get_path_to_compsep_results(id_sim), allow_pickle=True)["W_maxL"]
@@ -154,9 +158,12 @@ def spectra_estimation(manager: DataManager, config: Config, id_sim: int):
         np.save(fname_Cl_WmaxL, Cl_WmaxL)
         np.save(fname_Cl_effective_TF, normalized_Cl_effective_TF)
         np.save(fname_Cl_effective_TF_inv, inverse_normalized_Cl_effective_TF)
+        if config.cl2r_pars.DEBUG_forward_model_TF:
+            inverse_normalized_Cl_effective_TF = None
+
     else:
         inverse_normalized_Cl_effective_TF = None
-
+    # import IPython; IPython.embed()
     with Timer("estimate-spectra"):
         # TODO: when components will be added in .yml for the comp-sep steps the keys of the dictionary should adapt to that
         use_alm = (
