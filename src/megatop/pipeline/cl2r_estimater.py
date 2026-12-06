@@ -75,6 +75,77 @@ def compute_generic_Cl(lmin, lmax):
     return Cl_BB_prim_generic, Cl_BB_lensing_generic
 
 
+def Cl_CMB_model_full(
+    theta,
+    dust_marg,
+    sync_marg,
+    Cl_EE,
+    Cl_BB_prim_generic,
+    Cl_BB_lensing_generic,
+    Cl_DustxDust_BB_est,
+    Nl_CMBxCMB_EE_est,
+    Nl_CMBxCMB_BB_est,
+    Nl_CMBxCMB_EB_est,
+    Nl_CMBxCMB_BE_est,
+    ls_bins_lminlmax_idx,
+    nmt_bins,
+    effective_TF_CMB,
+):
+    Beta = 0
+    if not dust_marg and not sync_marg:
+        # r, A_lens, Beta = theta
+        r, A_lens = theta
+        Beta = (np.pi / 180) * Beta  # Conversion degres -> radians
+        Cl_BB_prim = r * Cl_BB_prim_generic
+        Cl_BB_lensing = A_lens * Cl_BB_lensing_generic
+        Cl_BB_CMB = Cl_BB_prim + Cl_BB_lensing
+
+    if dust_marg and not sync_marg:
+        # r, A_lens, Beta, A_dust = theta
+        r, A_lens, A_dust = theta
+        Cl_BB_prim = r * Cl_BB_prim_generic
+        Cl_BB_lensing = A_lens * Cl_BB_lensing_generic
+        Cl_BB_dust = A_dust * Cl_DustxDust_BB_est
+        Cl_BB_CMB = Cl_BB_prim + Cl_BB_lensing + Cl_BB_dust
+
+    # Birefringence mixing E and B modes
+    CL_EE_obs = (np.cos(2 * Beta) ** 2) * Cl_EE + (np.sin(2 * Beta) ** 2) * Cl_BB_CMB
+    CL_BB_obs = (np.cos(2 * Beta) ** 2) * Cl_BB_CMB + (np.sin(2 * Beta) ** 2) * Cl_EE
+    CL_EB_obs = 0.5 * (np.sin(4 * Beta)) * (Cl_EE - Cl_BB_CMB)
+    CL_BE_obs = 0.5 * (np.sin(4 * Beta)) * (Cl_EE - Cl_BB_CMB)
+
+    CL_EE_obs = nmt_bins.bin_cell(CL_EE_obs)[..., ls_bins_lminlmax_idx]
+    CL_BB_obs = nmt_bins.bin_cell(CL_BB_obs)[..., ls_bins_lminlmax_idx]
+    CL_EB_obs = nmt_bins.bin_cell(CL_EB_obs)[..., ls_bins_lminlmax_idx]
+    CL_BE_obs = nmt_bins.bin_cell(CL_BE_obs)[..., ls_bins_lminlmax_idx]
+
+    Cl_CMB_model_bin = np.array([CL_EE_obs, CL_EB_obs, CL_BE_obs, CL_BB_obs])
+    # WARNING: CHECK ORDER OF EB, BE
+    if effective_TF_CMB is not None:
+        tr_raw_Cl_effective_TF_Clmodel = np.einsum(
+            "ebl,bl->el", effective_TF_CMB[..., ls_bins_lminlmax_idx], Cl_CMB_model_bin
+        )
+    else:
+        tr_raw_Cl_effective_TF_Clmodel = Cl_CMB_model_bin
+
+    CL_EE_obs = tr_raw_Cl_effective_TF_Clmodel[0] + Nl_CMBxCMB_EE_est
+    CL_BB_obs = tr_raw_Cl_effective_TF_Clmodel[3] + Nl_CMBxCMB_BB_est
+    CL_EB_obs = tr_raw_Cl_effective_TF_Clmodel[1] + Nl_CMBxCMB_EB_est
+    CL_BE_obs = tr_raw_Cl_effective_TF_Clmodel[2] + Nl_CMBxCMB_BE_est
+
+    C = np.array([[CL_EE_obs, CL_EB_obs], [CL_BE_obs, CL_BB_obs]])
+
+    if not dust_marg and sync_marg:
+        r, A_lens, Birefringence, A_sync = theta
+        return None
+
+    if dust_marg and sync_marg:
+        r, A_lens, Birefringence, A_dust, A_sync = theta
+        return None
+
+    return C
+
+
 def Cl_CMB_model(
     theta,
     dust_marg,
@@ -152,34 +223,57 @@ def logL_cosmo(
     dust_marg,
     sync_marg,
     fsky,
+    Cl_EE,
     Cl_BB_prim_generic,
     Cl_BB_lensing_generic,
     Cl_CMBxCMB_BB_est,
     Cl_DustxDust_BB_est,
+    Nl_CMBxCMB_EE_est,
     Nl_CMBxCMB_BB_est,
+    Nl_CMBxCMB_EB_est,
+    Nl_CMBxCMB_BE_est,
     ls_bins_lminlmax_idx,
     delta_l,
     nmt_bins,
     prior_bounds_dict,
     lmin_analysis=None,
     lmax_analysis=None,
+    effective_TF_CMB=None,
 ):
     # theta = np.append(theta,1) #REMOVE
     prior_check = prior_bounds(theta, dust_marg, sync_marg, prior_bounds_dict)
     if prior_check != 0.0:
         return prior_check
 
-    Cl_CMBxCMB_BB_model = Cl_CMB_model(
+    # Cl_CMBxCMB_BB_model = Cl_CMB_model(
+    #     theta,
+    #     dust_marg,
+    #     sync_marg,
+    #     Cl_BB_prim_generic,
+    #     Cl_BB_lensing_generic,
+    #     Cl_DustxDust_BB_est,
+    #     Nl_CMBxCMB_BB_est,
+    #     ls_bins_lminlmax_idx,
+    #     nmt_bins,
+    # )
+    Cl_CMBxCMB_full_model = Cl_CMB_model_full(
         theta,
         dust_marg,
         sync_marg,
+        Cl_EE,
         Cl_BB_prim_generic,
         Cl_BB_lensing_generic,
         Cl_DustxDust_BB_est,
+        Nl_CMBxCMB_EE_est,
         Nl_CMBxCMB_BB_est,
+        Nl_CMBxCMB_EB_est,
+        Nl_CMBxCMB_BE_est,
         ls_bins_lminlmax_idx,
         nmt_bins,
+        effective_TF_CMB,
     )
+
+    Cl_CMBxCMB_BB_model = Cl_CMBxCMB_full_model[-1, -1]
 
     bin_centre = nmt_bins.get_effective_ells()[ls_bins_lminlmax_idx]
 
@@ -230,12 +324,34 @@ def run_mcmc_and_save(manager: DataManager, config: Config, id_sim: int | None =
             # TODO: test case when only one experiment is noiseless?
             Nl_CMBxCMB_BB_est = np.zeros_like(Cl_CMBxCMB_BB_est)
         else:
+            # Nl_CMBxCMB_BB_est = np.load(manager.get_path_to_noise_spectra_cross_components(id_sim))[
+            #     "Noise_CMBxNoise_CMB"
+            # ][3][binning_info["bin_index_lminlmax"]]
+            Nl_CMBxCMB_EE_est = np.load(manager.get_path_to_noise_spectra_cross_components(id_sim))[
+                "Noise_CMBxNoise_CMB"
+            ][0][binning_info["bin_index_lminlmax"]]
             Nl_CMBxCMB_BB_est = np.load(manager.get_path_to_noise_spectra_cross_components(id_sim))[
                 "Noise_CMBxNoise_CMB"
             ][3][binning_info["bin_index_lminlmax"]]
+            Nl_CMBxCMB_EB_est = np.load(manager.get_path_to_noise_spectra_cross_components(id_sim))[
+                "Noise_CMBxNoise_CMB"
+            ][1][binning_info["bin_index_lminlmax"]]
+            Nl_CMBxCMB_BE_est = np.load(manager.get_path_to_noise_spectra_cross_components(id_sim))[
+                "Noise_CMBxNoise_CMB"
+            ][2][binning_info["bin_index_lminlmax"]]
     except FileNotFoundError:
         logger.error(f"CMB or Noise spectra not found for id_sim={id_sim}")
         return None
+
+    if config.cl2r_pars.DEBUG_forward_model_TF:
+        path = manager.get_path_to_spectra(id_sim)
+        fname_Cl_effective_TF = path / Path("Cl_effective_TF_normalized.npy")
+        effective_TF_CMB = np.load(fname_Cl_effective_TF)[
+            0, 0
+        ]  # [0,0] to select the CMBxCMB component
+
+    else:
+        effective_TF_CMB = None
 
     nmt_bins = load_nmt_binning(manager)
 
@@ -251,6 +367,7 @@ def run_mcmc_and_save(manager: DataManager, config: Config, id_sim: int | None =
     )
 
     if config.cl2r_pars.load_model_spectra:
+        Cl_EE = hp.read_cl(manager.path_to_lensed_scalar)[1][: config.lmax + 1]
         Cl_BB_lensing_generic = hp.read_cl(manager.path_to_lensed_scalar)[2][: config.lmax + 1]
         Cl_BB_prim_generic = hp.read_cl(manager.path_to_unlensed_scalar_tensor_r1)[2][
             : config.lmax + 1
@@ -299,17 +416,22 @@ def run_mcmc_and_save(manager: DataManager, config: Config, id_sim: int | None =
             dust_marg,
             sync_marg,
             fsky,
+            Cl_EE,
             Cl_BB_prim_generic,
             Cl_BB_lensing_generic,
             Cl_CMBxCMB_BB_est,
             Cl_DustxDust_BB_est,
+            Nl_CMBxCMB_EE_est,
             Nl_CMBxCMB_BB_est,
+            Nl_CMBxCMB_EB_est,
+            Nl_CMBxCMB_BE_est,
             ls_bins_lminlmax_idx,
             delta_l,
             nmt_bins,
             prior_bounds_dict,
             config.cl2r_pars.lmin_cosmo_analysis,
             config.cl2r_pars.lmax_cosmo_analysis,
+            effective_TF_CMB,
         ),
     )
 
