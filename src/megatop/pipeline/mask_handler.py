@@ -10,6 +10,7 @@ from pixell import enmap
 
 from megatop import DataManager
 from megatop.config import Config, ValidPlanckGalKey
+from megatop.utils.precomputations import obsmat_preparation
 from megatop.utils import Timer, logger, mask
 from megatop.utils.mpi import get_world
 
@@ -138,6 +139,12 @@ def mask_handler(manager: DataManager, config: Config):
         landscape.write_map(manager.path_to_binary_mask, binary_mask, dtype=np.float32)
         landscape.write_map(manager.path_to_analysis_mask, apodized_mask, dtype=np.float32)
 
+    with Timer("remask-obsmat"):
+        if config.masks_pars.remask_obsmat:
+            logger.info("Remasking observation matrices")
+            obsmat_preparation(manager, config)
+        else:
+            logger.info("Skipping remasking of observation matrices")
 
 # Get the point sources mask
 

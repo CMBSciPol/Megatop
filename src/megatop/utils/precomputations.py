@@ -14,6 +14,22 @@ from megatop.utils import Timer, logger, mask  # noqa: E402
 
 # from megatop.utils.mpi import get_world
 
+def obsmat_preparation(manager: DataManager, config: Config):
+    path_precomp = manager.path_to_precomputation
+    path_precomp.mkdir(parents=True, exist_ok=True)
+
+    list_path_obsmat_files = manager.get_obsmat_filenames()
+    obsmat_operator_fname = manager.get_path_list_or_None("suffix_obsmat_scipy")
+
+
+    binary_mask = hp.read_map(manager.path_to_binary_mask)
+
+    logger.info("Starting saving obsmat precomputation...")
+    mb.precomputations.save_obsmat_precomputation_masked(
+        list_path_obsmat_input=list_path_obsmat_files,
+        list_path_obsmat_output=obsmat_operator_fname,
+        mask_ring=binary_mask,
+        )
 
 def megabuster_precomputations(manager: DataManager, config: Config):
     path_precomp = manager.path_to_precomputation
@@ -28,23 +44,24 @@ def megabuster_precomputations(manager: DataManager, config: Config):
 
     obsmat_operator_fname = manager.get_path_list_or_None("suffix_obsmat_scipy")
 
-    if np.all(np.array(obsmat_operator_fname) == Path()):
-        # TODO: how to handle this case?
-        logger.warning("No observation matrix file provided. Using identity matrix instead.")
+    # if np.all(np.array(obsmat_operator_fname) == Path()):
+    #     # TODO: how to handle this case?
+    #     logger.warning("No observation matrix file provided. Using identity matrix instead.")
 
-    elif np.any(np.array(obsmat_operator_fname) == Path()):
-        msg_any_obs = "Not all observation matrix files are provided. Provide either all or none, partial set of observation matrices is not supported. A temporary solution is to provide a identity observation matrix for channels without filtering"
-        raise ValueError(msg_any_obs)
-    else:
-        logger.debug(
-            f"Build observation matrix to be used in CG and saved in {obsmat_operator_fname}"
-        )
+    # elif np.any(np.array(obsmat_operator_fname) == Path()):
+    #     msg_any_obs = "Not all observation matrix files are provided. Provide either all or none, partial set of observation matrices is not supported. A temporary solution is to provide a identity observation matrix for channels without filtering"
+    #     raise ValueError(msg_any_obs)
+    # else:
+    # logger.debug(
+    #     f"Build observation matrix to be used in CG and saved in {obsmat_operator_fname}"
+    # )
 
-        print("Starting saving obsmat precomputation...", flush=True)
+    # print("Starting saving obsmat precomputation...", flush=True)
+    if not config.masks_pars.remask_obsmat:
         mb.precomputations.save_obsmat_precomputation(
             list_path_obsmat_input=list_path_obsmat_files,
             list_path_obsmat_output=obsmat_operator_fname,
-        )
+            )
 
     path_eigen_decomp_fname = manager.get_path_list_or_None("suffix_eigen_decomp")
     if path_eigen_decomp_fname is not None and (megabuster_options["use_preconditioner_pinv"] or megabuster_options["use_preconditioner_qr"] or megabuster_options["use_preconditioner_common_basis"]):

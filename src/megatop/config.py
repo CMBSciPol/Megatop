@@ -246,6 +246,8 @@ class MasksConfig(StrictModel):
     mock_nsources: int = 100
     mock_sources_hole_radius: float = 4
 
+    remask_obsmat: bool = True
+
     @model_validator(mode="after")
     def gal_key_required_when_galactic_included(self):
         if self.include_galactic and self.gal_key is None:
@@ -445,6 +447,8 @@ class MapSimConfig(StrictModel):
     DEBUG_FG_only: bool = False
     """Debuging param: sets the CMB and the noise to 0 in the mocker"""
     DEBUG_filter_alms: bool = False
+    DEBUG_mask_before_filtering: bool = False
+    """Debuging param: the sky is masked by the binary mask BEFORE the obsmats are applied, so that the signal outside the mask does not leak into it through the filtering. The data then follow exactly the model of the corrected compsep on the binary mask, as in the Megabuster scripts (not realistic: validation only)."""
 
     @field_validator("sky_model")
     @classmethod

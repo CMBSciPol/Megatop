@@ -10,6 +10,7 @@ from pysm3 import Sky, units
 import megatop.utils.harmonic as hu
 from megatop.landscapes import AbstractLandscape
 
+import megabuster as mb
 from ..config import (
     CustomSATConfig,
     ExternalNoiseMapconfig,
@@ -314,15 +315,23 @@ def beam_winpix_correction(freq_map, beam_FWHM: float, lmax: int):
     return hu.alm2map(alms_in, spin=[0, 2], nside=nside, lmax=lmax)
 
 
-def load_observation_matrix(nside: int, map_sets, obsmat_filenames) -> dict:
+def load_observation_matrix(nside: int, map_sets, obsmat_filenames, use_masked_obsmat) -> dict:
     dict_obsmats_func = {}
+    npix = hp.nside2npix(nside)
     for map_set, fname in zip(map_sets, obsmat_filenames, strict=False):
         logger.info(f"Loading obsmat for {map_set.name} from {fname}")
         if fname is not None:
-            obsmat = sp.sparse.load_npz(fname)
+            if use_masked_obsmat:
+                obsmat = mb.io.load_all_obsmat(
+                    [fname],
+                    size_obsmat=3 * npix,
+                    mask_stacked=None,
+                    kind="precomputations_scipy",
+                )[0]
+            else:
+                obsmat = sp.sparse.load_npz(fname)
         else:
             logger.warning(f"No obsmat provided for {map_set.name}. Using identity matrix instead.")
-            npix = hp.nside2npix(nside)
             obsmat = sp.sparse.identity(3 * npix, format="csr")
         dict_obsmats_func[map_set.name] = lambda map_, obs_mat=obsmat: obs_mat.dot(
             map_.ravel()

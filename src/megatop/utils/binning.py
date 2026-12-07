@@ -58,9 +58,10 @@ def load_nmt_binning(manager: DataManager):
 
 
 def compare_obsmat_vs_mask(obs_mat, binary_mask):
+    nside_mask = hp.npix2nside(binary_mask.size)
     list_diff_stokes = []
     for i in range(3):
-        diag_obsmat_stokes = obs_mat.diagonal(0).reshape((3, hp.nside2npix(128)))[i]
+        diag_obsmat_stokes = obs_mat.diagonal(0).reshape((3, hp.nside2npix(nside_mask)))[i]
         non_zero_diag_obsmat_stokes = diag_obsmat_stokes != 0
         non_zero_diag_obsmat_stokes_nest2ring = hp.reorder(non_zero_diag_obsmat_stokes, n2r=True)
 

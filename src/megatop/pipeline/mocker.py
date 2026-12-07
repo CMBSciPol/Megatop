@@ -88,8 +88,20 @@ def get_foregrounds(config: Config) -> NDArray:
 @function_timer("load-obsmats")
 def load_obsmat(manager: DataManager, config: Config):
     logger.info("Loading observation matrices")
+
+    use_masked_obsmat = config.masks_pars.remask_obsmat
+
+    if use_masked_obsmat:
+        logger.debug("Using masked observation matrices")
+        obsmat_filenames = manager.get_path_list_or_None("suffix_obsmat_scipy")
+    else:
+        logger.debug("Using unmasked observation matrices")
+        obsmat_filenames = manager.get_obsmat_filenames()
     return mock.load_observation_matrix(
-        config.nside, config.map_sets, manager.get_obsmat_filenames()
+        config.nside, 
+        config.map_sets, 
+        obsmat_filenames, 
+        use_masked_obsmat
     )
 
 
@@ -384,6 +396,8 @@ def func_signal(
             if not config.map_sim_pars.DEBUG_filter_alms:
                 for i_f, (key, func) in enumerate(obsmat_funcs.items()):
                     logger.debug(f"Filtering {key} channel")
+                    if config.map_sim_pars.DEBUG_mask_before_filtering: 
+                        sky[i_f] = sky[i_f] * binary_mask
                     sky[i_f] = mock.apply_observation_matrix(func, sky[i_f]) * binary_mask
             else:
                 for i_f, map_set_name in enumerate(config.map_sets):
@@ -420,6 +434,8 @@ def func_signal(
                 if not config.map_sim_pars.DEBUG_filter_alms:
                     for i_f, (key, func) in enumerate(obsmat_funcs.items()):
                         logger.debug(f"Filtering NOISE {key} channel")
+                        if config.map_sim_pars.DEBUG_mask_before_filtering: 
+                            noise[i_f] = noise[i_f] * binary_mask
                         noise[i_f] = mock.apply_observation_matrix(func, noise[i_f]) * binary_mask
                 else:
                     for i_f, map_set_name in enumerate(config.map_sets):
