@@ -384,7 +384,7 @@ def func_signal(
             if not config.map_sim_pars.DEBUG_filter_alms:
                 for i_f, (key, func) in enumerate(obsmat_funcs.items()):
                     logger.debug(f"Filtering {key} channel")
-                    sky[i_f] = mock.apply_observation_matrix(func, sky[i_f])
+                    sky[i_f] = mock.apply_observation_matrix(func, sky[i_f]) * binary_mask
             else:
                 for i_f, map_set_name in enumerate(config.map_sets):
                     path_transfer_TEB = f"/shared_home/jost/code/notebooks/test_sims_filtering/TEB_filter_LOWERonly_{map_set_name.map_filename}.npy"
@@ -420,7 +420,7 @@ def func_signal(
                 if not config.map_sim_pars.DEBUG_filter_alms:
                     for i_f, (key, func) in enumerate(obsmat_funcs.items()):
                         logger.debug(f"Filtering NOISE {key} channel")
-                        noise[i_f] = mock.apply_observation_matrix(func, noise[i_f])
+                        noise[i_f] = mock.apply_observation_matrix(func, noise[i_f]) * binary_mask
                 else:
                     for i_f, map_set_name in enumerate(config.map_sets):
                         path_transfer_TEB = f"/shared_home/jost/code/notebooks/test_sims_filtering/TEB_filter_LOWERonly_{map_set_name.map_filename}.npy"
