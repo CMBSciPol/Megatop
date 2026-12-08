@@ -340,6 +340,25 @@ def plot_compsep_stats(manager: DataManager, config: Config):
         )
     angle_errors = compsep_results_params[:, angle_col_idx] - true_angles_deg
 
+    # Remove outlier sims: any angle with |alpha_hat - alpha_true| > 5 deg
+    # (diverged minimisations). The whole sim is dropped, for every parameter.
+    outlier_threshold_deg = 5.0
+    keep = np.all(np.abs(angle_errors) <= outlier_threshold_deg, axis=1)
+    n_removed = int((~keep).sum())
+    if n_removed:
+        logger.warning(
+            f"Removing {n_removed}/{len(keep)} sims with |alpha_hat - alpha_true| > "
+            f"{outlier_threshold_deg} deg: {np.where(~keep)[0].tolist()}"
+        )
+    compsep_results_params = compsep_results_params[keep]
+    param_res_list = param_res_list[keep]
+    angle_errors = angle_errors[keep]
+    true_angles_deg = true_angles_deg[keep]
+    if cov:
+        cov = [c for c, k in zip(cov, keep) if k]
+    if mc_samples:
+        mc_samples = [m for m, k in zip(mc_samples, keep) if k]
+
     logger.info(
         f"Component sepatation converged successfully for of {100 * convergence_count / config.map_sim_pars.n_sim:.2f}% the maps."
     )

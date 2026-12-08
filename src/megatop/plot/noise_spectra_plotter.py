@@ -12,10 +12,54 @@ from megatop.utils.mock import get_Cl_CMB_model_from_manager
 from megatop.utils.plot import plot_all_Cls, plot_all_Cls_diff, freq_maps_plotter
 
 
-def find_nan_sims(manager, config):
-    """Log every sky sim whose CMB spectra or CMB noise spectra contain NaN."""
-    nan_sims = []
+# ---------------------------------------------------------------------------
+# Filtre des simus : à régler à la main.
+# Une simu est exclue des plots si un de ses paramètres de compsep sort des bornes
+# ci-dessous (bornes incluses). Les paramètres absents de ce dictionnaire ne sont
+# pas testés. Mettre None comme borne pour ne pas la tester.
+# Les angles sont dans les unités enregistrées dans compsep_results ("x", en rad).
+# ---------------------------------------------------------------------------
+FILTER_BOUNDS = {
+    "beta_dust": (-5.0, 5.0),
+    "beta_pl": (-5.0, 5.0),
+}
+
+
+def filtered_sims(manager, config):
+    """Simus gardées pour les plots ; logue les simus filtrées et leurs paramètres."""
+    kept, removed = [], {}
     for id_sim in range(config.map_sim_pars.n_sim):
+        with np.load(manager.get_path_to_compsep_results(id_sim), allow_pickle=True) as f:
+            params = {str(n): float(v) for n, v in zip(f["params"], f["x"])}
+        bad = {
+            name: params[name]
+            for name, (low, high) in FILTER_BOUNDS.items()
+            if name in params
+            and ((low is not None and params[name] < low) or (high is not None and params[name] > high))
+        }
+        if bad:
+            removed[id_sim] = bad
+        else:
+            kept.append(id_sim)
+
+    if removed:
+        logger.warning(
+            f"Spectra plotter : {len(removed)}/{config.map_sim_pars.n_sim} simus filtrées "
+            f"(bornes {FILTER_BOUNDS}) : {sorted(removed)}"
+        )
+        for id_sim, bad in sorted(removed.items()):
+            logger.warning(f"  simu {id_sim} filtrée : {bad}")
+    else:
+        logger.info(f"Spectra plotter : aucune simu filtrée (bornes {FILTER_BOUNDS}).")
+    if not kept:
+        raise RuntimeError("Spectra plotter : toutes les simus ont été filtrées.")
+    return kept
+
+
+def find_nan_sims(manager, config, sims):
+    """Log every sky sim (among ``sims``) whose CMB spectra or CMB noise spectra contain NaN."""
+    nan_sims = []
+    for id_sim in sims:
         noise = np.load(manager.get_path_to_noise_spectra_cross_components(id_sim), allow_pickle=True)[
             "Noise_CMBxNoise_CMB"
         ]
@@ -30,14 +74,14 @@ def find_nan_sims(manager, config):
             )
     if nan_sims:
         logger.warning(
-            "%d/%d sims contain NaN: %s", len(nan_sims), config.map_sim_pars.n_sim, nan_sims
+            "%d/%d sims contain NaN: %s", len(nan_sims), len(sims), nan_sims
         )
     else:
         logger.info("No NaN found in CMB spectra or CMB noise spectra.")
     return nan_sims
 
 
-def plot_all_noise_spectra(manager, config):
+def plot_all_noise_spectra(manager, config, sims):
     plot_dir = manager.path_to_spectra_plots
     plot_dir.mkdir(parents=True, exist_ok=True)
 
@@ -48,7 +92,7 @@ def plot_all_noise_spectra(manager, config):
     fig_BB, ax_BB = plt.subplots()
 
     average_noise_CMB = np.zeros([4, len(bin_centre_lminlmax)])
-    for id_sim in range(config.map_sim_pars.n_sim):
+    for k, id_sim in enumerate(sims):
         fname_noise_Cls = manager.get_path_to_noise_spectra_cross_components(id_sim)
         all_noise_Cls = np.load(fname_noise_Cls, allow_pickle=True)
         all_noise_Cls_CMB = all_noise_Cls["Noise_CMBxNoise_CMB"]
@@ -58,7 +102,7 @@ def plot_all_noise_spectra(manager, config):
         ax_EE.plot(
             bin_centre_lminlmax,
             all_noise_Cls_CMB[0],
-            label="Estimated Noise_CMB EE" if id_sim == 0 else None,
+            label="Estimated Noise_CMB EE" if k == 0 else None,
             linestyle="-",
             color="darkblue",
             alpha=0.2,
@@ -66,13 +110,13 @@ def plot_all_noise_spectra(manager, config):
         ax_BB.plot(
             bin_centre_lminlmax,
             all_noise_Cls_CMB[-1],
-            label="Estimated Noise_CMB BB" if id_sim == 0 else None,
+            label="Estimated Noise_CMB BB" if k == 0 else None,
             linestyle="-",
             color="darkblue",
             alpha=0.2,
         )
     # WARNING: here we average the noise Nl (already averaged over noise sims) over the different sky sims
-    average_noise_CMB /= config.map_sim_pars.n_sim
+    average_noise_CMB /= len(sims)
 
     ax_EE.plot(
         bin_centre_lminlmax,
@@ -107,7 +151,7 @@ def plot_all_noise_spectra(manager, config):
     plt.close(fig_BB)
 
 
-def plot_all_spectra(manager, config):
+def plot_all_spectra(manager, config, sims):
     plot_dir = manager.path_to_spectra_plots
     plot_dir.mkdir(parents=True, exist_ok=True)
 
@@ -130,8 +174,8 @@ def plot_all_spectra(manager, config):
     fig_BB_debiased_diff, ax_BB_debiased_diff = plt.subplots()
 
     average_noise_CMB = np.zeros([4, len(bin_centre_lminlmax)])
-    array_debiased_diff_model = np.zeros([config.map_sim_pars.n_sim, 2, len(bin_centre_lminlmax)])
-    for id_sim in range(config.map_sim_pars.n_sim):
+    array_debiased_diff_model = np.zeros([len(sims), 2, len(bin_centre_lminlmax)])
+    for k, id_sim in enumerate(sims):
         fname_noise_Cls = manager.get_path_to_noise_spectra_cross_components(id_sim)
         all_noise_Cls = np.load(fname_noise_Cls, allow_pickle=True)
 
@@ -145,7 +189,7 @@ def plot_all_spectra(manager, config):
         ax_EE.plot(
             bin_centre_lminlmax,
             cmb_cls[0],
-            label="Estimated CMB EE (noisy)" if id_sim == 0 else None,
+            label="Estimated CMB EE (noisy)" if k == 0 else None,
             linestyle="-",
             color="darkblue",
             alpha=0.2,  # if not negative_bins_in_EE else 1.0,
@@ -153,7 +197,7 @@ def plot_all_spectra(manager, config):
         ax_BB.plot(
             bin_centre_lminlmax,
             cmb_cls[-1],
-            label="Estimated CMB BB (noisy)" if id_sim == 0 else None,
+            label="Estimated CMB BB (noisy)" if k == 0 else None,
             linestyle="-",
             color="darkblue",
             alpha=0.2,  # if not negative_bins_in_BB else 1.0,
@@ -162,7 +206,7 @@ def plot_all_spectra(manager, config):
         ax_EE_debiased.plot(
             bin_centre_lminlmax,
             debiased_cmb_cls[0],
-            label="Estimated CMB EE noise debiased" if id_sim == 0 else None,
+            label="Estimated CMB EE noise debiased" if k == 0 else None,
             linestyle="-",
             color="darkblue",
             alpha=0.2,  # if not negative_bins_in_EE else 1.0,
@@ -171,7 +215,7 @@ def plot_all_spectra(manager, config):
         ax_BB_debiased.plot(
             bin_centre_lminlmax,
             debiased_cmb_cls[-1],
-            label="Estimated CMB BB noise debiased" if id_sim == 0 else None,
+            label="Estimated CMB BB noise debiased" if k == 0 else None,
             linestyle="-",
             color="darkblue",
             alpha=0.2,  # if not negative_bins_in_BB else 1.0,
@@ -179,12 +223,12 @@ def plot_all_spectra(manager, config):
 
         diff_debiased_model_EE = debiased_cmb_cls[0] - bined_Cl_cmb_model[1]
         diff_debiased_model_BB = debiased_cmb_cls[-1] - bined_Cl_cmb_model[2]
-        array_debiased_diff_model[id_sim, 0, :] = diff_debiased_model_EE
-        array_debiased_diff_model[id_sim, 1, :] = diff_debiased_model_BB
+        array_debiased_diff_model[k, 0, :] = diff_debiased_model_EE
+        array_debiased_diff_model[k, 1, :] = diff_debiased_model_BB
         ax_EE_debiased_diff.plot(
             bin_centre_lminlmax,
             diff_debiased_model_EE,
-            label="Estimated CMB EE noise debiased - model" if id_sim == 0 else None,
+            label="Estimated CMB EE noise debiased - model" if k == 0 else None,
             linestyle="-",
             color="darkblue",
             alpha=0.2,  # if not negative_bins_in_EE else 1.0,
@@ -192,7 +236,7 @@ def plot_all_spectra(manager, config):
         ax_BB_debiased_diff.plot(
             bin_centre_lminlmax,
             diff_debiased_model_BB,
-            label="Estimated CMB BB noise debiased - model" if id_sim == 0 else None,
+            label="Estimated CMB BB noise debiased - model" if k == 0 else None,
             linestyle="-",
             color="darkblue",
             alpha=0.2,  # if not negative_bins_in_BB else 1.0,
@@ -202,13 +246,13 @@ def plot_all_spectra(manager, config):
         ax_BB.plot(
             bin_centre_lminlmax[negative_bins],
             np.abs(cmb_cls[-1][negative_bins]),
-            label="ABS(Estimated CMB BB (noisy))" if id_sim == 0 else None,
+            label="ABS(Estimated CMB BB (noisy))" if k == 0 else None,
             linestyle="--",
             color="green",
             alpha=0.2,
         )
     # WARNING: here we average the noise Nl (already averaged over noise sims) over the different sky sims
-    average_noise_CMB /= config.map_sim_pars.n_sim
+    average_noise_CMB /= len(sims)
 
     # noise_option = config.noise_sim_pars.noise_option
     # if noise_option == NoiseOption.NOISELESS:
@@ -484,18 +528,20 @@ def main():
     n_sim_sky = config.map_sim_pars.n_sim
     if n_sim_sky == 0:
         id_sim = None
+        sims = []
     else:
-        logger.info("Plotting only simulation #0")
-        id_sim = 0
+        sims = filtered_sims(manager, config)
+        id_sim = sims[0]
+        logger.info(f"Plotting only simulation #{id_sim}")
 
     plot_noise_spectra(manager, config, id_sim=id_sim)
 
     if n_sim_sky != 0:
         logger.info("Checking sims for NaN:")
-        find_nan_sims(manager, config)
+        find_nan_sims(manager, config, sims)
         logger.info("Plotting all spectra:")
-        plot_all_spectra(manager, config)
-        plot_all_noise_spectra(manager, config)
+        plot_all_spectra(manager, config, sims)
+        plot_all_noise_spectra(manager, config, sims)
 
 
 if __name__ == "__main__":

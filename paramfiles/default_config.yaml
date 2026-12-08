@@ -12,7 +12,7 @@ map_sets:
   freq_tag: 27
   nhits_map_path: SO_nominal 
   beam: 91.
-  #beam: 100.
+  #beam: 0.0
   angles_central_value_degrees : 0.0
   angles_uncertainty_degrees : 0.1
   # angle_incertanty_degrees = 0 Corresponds to no prior case and not ideal infinite precision case, as prior = 0 lead to divergence in the Likelihood.
@@ -22,7 +22,7 @@ map_sets:
   freq_tag: 39
   nhits_map_path: SO_nominal 
   beam: 63.
-  #beam: 100.
+  #beam: 0.0
   angles_central_value_degrees : 0.0
   angles_uncertainty_degrees : 0.1
   
@@ -31,7 +31,7 @@ map_sets:
   freq_tag: 93
   nhits_map_path: SO_nominal 
   beam: 30.
-  #beam: 100.
+  #beam: 0.0
   angles_central_value_degrees : 0.0
   angles_uncertainty_degrees : 0.1
   
@@ -40,7 +40,7 @@ map_sets:
   freq_tag: 145
   nhits_map_path: SO_nominal 
   beam: 17.
-  #beam: 100.
+  #beam: 0.0
   angles_central_value_degrees : 0.0
   angles_uncertainty_degrees : 0.1
 
@@ -49,7 +49,7 @@ map_sets:
   freq_tag: 225
   nhits_map_path: SO_nominal 
   beam: 11.
-  #beam: 100.
+  #beam: 0.0
   angles_central_value_degrees : 0.0
   angles_uncertainty_degrees : 0.1
   
@@ -58,7 +58,7 @@ map_sets:
   freq_tag: 280
   nhits_map_path: SO_nominal 
   beam: 9.
-  #beam: 100.
+  #beam: 0.0
   angles_central_value_degrees : 0.0
   angles_uncertainty_degrees : 0.1
 
@@ -67,7 +67,7 @@ map_sim_pars:
   cmb_seed: 1
   cmb_sim_no_pysm: true
   filter_sims: false
-  n_sim: 200
+  n_sim: 33
   r_input: 0.0
   Birefringence: 0.3
   single_cmb: false
@@ -106,7 +106,7 @@ noise_cov_pars:
   save_preprocessed_noise_maps: true
 noise_sim_pars:
   include_nhits: true
-  n_sim: 200
+  n_sim: 100
   experiments: 
     SO-SAT:
       usev3p1: True
@@ -171,7 +171,7 @@ parametric_sep_pars:
     use_hmc: False
     n_warm: 50
     n_samples: 50
-    max_iter: 200
+    max_iter: 100
   minimize_method: TNC
   minimize_options:
     disp: False
@@ -235,7 +235,7 @@ map2cl_pars:
   purify_e: false
 
 plot_pars:
-  lmax_plot: 450
+  lmax_plot: 512
   lmin_plot: 30
 pre_proc_pars:
   DEBUGskippreproc: False

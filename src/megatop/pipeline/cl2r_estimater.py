@@ -290,16 +290,16 @@ def run_mcmc_and_save(manager: DataManager, config: Config, id_sim: int | None =
             Nl_CMBxCMB_EB_est = np.zeros_like(Cl_CMBxCMB_EB_est)
             Nl_CMBxCMB_BE_est = np.zeros_like(Cl_CMBxCMB_BE_est)
         else:
-            Nl_CMBxCMB_EE_est = np.load(manager.get_path_to_noise_spectra_cross_components(id_sim))[
+            Nl_CMBxCMB_EE_est = np.load(manager.get_path_to_noise_spectra_for_likelihood(id_sim))[
             "Noise_CMBxNoise_CMB"
             ][0]
-            Nl_CMBxCMB_BB_est = np.load(manager.get_path_to_noise_spectra_cross_components(id_sim))[
+            Nl_CMBxCMB_BB_est = np.load(manager.get_path_to_noise_spectra_for_likelihood(id_sim))[
                 "Noise_CMBxNoise_CMB"
             ][3]
-            Nl_CMBxCMB_EB_est = np.load(manager.get_path_to_noise_spectra_cross_components(id_sim))[
+            Nl_CMBxCMB_EB_est = np.load(manager.get_path_to_noise_spectra_for_likelihood(id_sim))[
                 "Noise_CMBxNoise_CMB"
             ][1]
-            Nl_CMBxCMB_BE_est = np.load(manager.get_path_to_noise_spectra_cross_components(id_sim))[
+            Nl_CMBxCMB_BE_est = np.load(manager.get_path_to_noise_spectra_for_likelihood(id_sim))[
                 "Noise_CMBxNoise_CMB"
             ][2]
     except FileNotFoundError:

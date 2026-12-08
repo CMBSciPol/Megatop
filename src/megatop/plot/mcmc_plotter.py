@@ -294,18 +294,18 @@ def plot_spectra_comparison(manager: DataManager, config: Config, id_sim: int | 
         for map_set in config.map_sets
     ]
 
-    if not np.all(np.array(all_noise_options) == NoiseOption.NOISELESS):
+    if np.all(np.array(all_noise_options) == NoiseOption.NOISELESS):
         Nl_CMBxCMB_BB_est = np.zeros_like(Cl_CMBxCMB_BB_est)
         Nl_CMBxCMB_EE_est = np.zeros_like(Cl_CMBxCMB_EE_est)
         Nl_CMBxCMB_EB_est = np.zeros_like(Cl_CMBxCMB_EB_est)
     else:
         try:
-            Nl_CMBxCMB_BB_est = np.load(manager.get_path_to_noise_spectra_cross_components(id_sim))["Noise_CMBxNoise_CMB"][3]
-            Nl_CMBxCMB_EE_est = np.load(manager.get_path_to_noise_spectra_cross_components(id_sim))["Noise_CMBxNoise_CMB"][0]
-            Nl_CMBxCMB_EB_est = np.load(manager.get_path_to_noise_spectra_cross_components(id_sim))["Noise_CMBxNoise_CMB"][1]
+            Nl_CMBxCMB_BB_est = np.load(manager.get_path_to_noise_spectra_for_likelihood(id_sim))["Noise_CMBxNoise_CMB"][3]
+            Nl_CMBxCMB_EE_est = np.load(manager.get_path_to_noise_spectra_for_likelihood(id_sim))["Noise_CMBxNoise_CMB"][0]
+            Nl_CMBxCMB_EB_est = np.load(manager.get_path_to_noise_spectra_for_likelihood(id_sim))["Noise_CMBxNoise_CMB"][1]
         except FileNotFoundError:
             logger.error(
-            f"Spectrum file not found for id_sim={id_sim}, for paths {manager.get_path_to_spectra_cross_components(id_sim)}, skipping plot_spectra_comparison"
+            f"Noise spectrum file not found for id_sim={id_sim}: {manager.get_path_to_noise_spectra_for_likelihood(id_sim)}, skipping plot_spectra_comparison"
             )
             return
 

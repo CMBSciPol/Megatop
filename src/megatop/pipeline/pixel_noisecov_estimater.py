@@ -16,15 +16,15 @@ from megatop import Config, DataManager
 from megatop.utils import logger
 
 
-def _iter_realisations(n_sim: int | None):
-    """Yield ``id_sim`` indices for the per-realisation files.
+def _iter_realisations(config: Config):
+    """Yield ``id_sim`` indices of the realisations used for the covariance (set A).
 
     When ``n_sim`` is ``None`` (real-data mode), yield ``None`` once.
     """
-    if n_sim is None:
+    if config.noise_sim_pars.n_sim is None:
         yield None
         return
-    yield from range(n_sim)
+    yield from config.noise_sim_pars.ids_A
 
 
 def aggregate_noise_cov(manager: DataManager, config: Config) -> None:
@@ -37,7 +37,7 @@ def aggregate_noise_cov(manager: DataManager, config: Config) -> None:
     nl_unbinned_acc = None
     use_harmonic = config.parametric_sep_pars.use_harmonic_compsep
 
-    for id_sim in _iter_realisations(n_sim):
+    for id_sim in _iter_realisations(config):
         maps_path = manager.get_path_to_preprocessed_noise_maps(id_sim)
         logger.info(f"Loading preprocessed noise maps from {maps_path}")
         maps = np.load(maps_path)

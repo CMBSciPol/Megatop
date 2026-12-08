@@ -539,9 +539,9 @@ def process_signal(config: Config, manager: DataManager, comm: Comm):
 
 def process_noise(config: Config, manager: DataManager, comm: Comm):
     rank = 0 if comm is None else comm.Get_rank()
-    n_sim = config.noise_sim_pars.n_sim
+    n_sim = config.noise_sim_pars.n_sim_total  # 2 * n_sim if split_AB
 
-    if n_sim == 0:
+    if not n_sim:
         return
 
     if rank == 0:
@@ -629,6 +629,9 @@ def main_noise():
 
     args = parser.parse_args()
     config = Config.load_yaml(args.config)
+    n_total = config.noise_sim_pars.n_sim_total
+    if n_total is not None and not 0 <= args.sim < n_total:
+        raise ValueError(f"--sim {args.sim} out of range: expected 0 <= sim < {n_total}")
     if args.map_set is not None:
         config.map_sets = [ms for ms in config.map_sets if ms.name == args.map_set]
     manager = DataManager(config)

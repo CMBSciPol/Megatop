@@ -239,8 +239,11 @@ class DataManager:
                 ]:
                     path.mkdir(parents=True, exist_ok=True)
 
-        # Per noise-simulation directories (in data)
-        for i in range(n_sim_noise):
+        # Per noise-simulation directories (in data), 2 * n_sim_noise if split_AB
+        n_noise_dirs = n_sim_noise or 0
+        if self._config.noise_sim_pars.split_AB:
+            n_noise_dirs *= 2
+        for i in range(n_noise_dirs):
             self.get_path_to_noise_maps_sub(i).mkdir(parents=True, exist_ok=True)
 
         # Transfer function simulation directories (internal TF pipeline only)
@@ -420,6 +423,26 @@ class DataManager:
     def get_path_to_noise_spectra_cross_components(self, id_sim: int | None = None) -> Path:
         fname = self.get_path_to_noise_spectra(id_sim=id_sim) / "noise_cross_components_Cls"
         return fname.with_suffix(".npz")
+
+    @property
+    def path_to_mean_noise_spectra_cross_components(self) -> Path:
+        """Noise spectra averaged over sky sims (one set-B realisation per sky sim)."""
+        return self.get_path_to_noise_spectra() / "noise_cross_components_Cls_mean.npz"
+
+    @property
+    def path_to_std_noise_spectra_cross_components(self) -> Path:
+        """Scatter over sky sims of the single-realisation noise spectra."""
+        return self.get_path_to_noise_spectra() / "noise_cross_components_Cls_std.npz"
+
+    def get_path_to_noise_spectra_for_likelihood(self, id_sim: int | None = None) -> Path:
+        """Noise spectra to use in the likelihood of sky sim ``id_sim``.
+
+        With ``noise_sim_pars.split_AB`` (and sky simulations), the mean over sky sims;
+        otherwise the per-sim spectra.
+        """
+        if self._config.noise_sim_pars.split_AB and id_sim is not None:
+            return self.path_to_mean_noise_spectra_cross_components
+        return self.get_path_to_noise_spectra_cross_components(id_sim)
 
     def get_path_to_mcmc(self, id_sim: int | None = None) -> Path:
         if id_sim is not None:
@@ -680,9 +703,12 @@ class DataManager:
         return [self.get_path_to_spectra_cross_components(id_sim)]
 
     def inputs_noisespectra(self, id_sim: int | None = None) -> list[Path]:
-        n_sim_noise = self._config.noise_sim_pars.n_sim
-        if self._config.noise_sim_pars.DEBUG_save_TRUEnoise_simulations:
+        noise_pars = self._config.noise_sim_pars
+        n_sim_noise = noise_pars.n_sim
+        if noise_pars.DEBUG_save_TRUEnoise_simulations:
             noise_inputs = [self.get_path_to_preprocessed_TRUE_noise_maps(i) for i in range(n_sim_noise)]
+        elif noise_pars.split_AB and id_sim is not None:
+            noise_inputs = [self.get_path_to_preprocessed_noise_maps(noise_pars.ids_B[id_sim])]
         else:
             noise_inputs = [self.get_path_to_preprocessed_noise_maps(i) for i in range(n_sim_noise)]
         experiments = set(m.exp_tag for m in self._config.map_sets)
@@ -701,7 +727,7 @@ class DataManager:
         experiments = set(m.exp_tag for m in self._config.map_sets)
         return [
             self.get_path_to_spectra_cross_components(id_sim),
-            self.get_path_to_noise_spectra_cross_components(id_sim),
+            self.get_path_to_noise_spectra_for_likelihood(id_sim),
             self.path_to_binning,
             *[self.path_to_analysis_mask(exp) for exp in experiments],
             self.path_to_lensed_scalar,

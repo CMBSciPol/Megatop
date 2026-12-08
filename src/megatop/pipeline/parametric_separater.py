@@ -604,9 +604,9 @@ def megabuster_comp_sep(
     #angles_prior_dict = {"angle_central_value": config.angle_central_value, "angle_uncertainty": config.angle_uncertainty}
     angles_names = [f'angle_{i}' for i in range(len(config.angle_uncertainty))]
     #if megabuster_options["use_calibration_matrix"]:
-    solver_name = "ADABK0"
-    #solver_name="scipy_tnc",
-    #solver_name="optax_lbfgs",
+    #solver_name = "ADABK0"
+    #solver_name="scipy_tnc"
+    solver_name="optax_lbfgs"
 
     # import IPython; IPython.embed()
 

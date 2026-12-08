@@ -317,9 +317,10 @@ def main():
         noise_preprocess_realisation(config, manager, None)
         return
 
-    for i in range(n_sim_noise):
+    n_total = config.noise_sim_pars.n_sim_total  # sets A and B if split_AB
+    for i in range(n_total):
         noise_preprocess_realisation(config, manager, i)
-        logger.info(f"Finished noise preprocessing {i + 1} / {n_sim_noise}")
+        logger.info(f"Finished noise preprocessing {i + 1} / {n_total}")
 
 
 if __name__ == "__main__":

@@ -153,7 +153,7 @@ parametric_sep_pars:
     n_samples: 50
     use_obsmat: false
     use_beam_operator: false
-    max_iter: 200
+    max_iter: 100
 map2cl_pars:
   delta_ell: 10
   purify_e: false
@@ -162,9 +162,9 @@ map2cl_pars:
   DEBUG_cut_scales: false
 plot_pars:
   lmin_plot: 30
-  lmax_plot: 450
+  lmax_plot: 512
 map_sim_pars:
-  n_sim: 200
+  n_sim: 33
   sky_model:
   - d0
   - s0
@@ -187,7 +187,7 @@ map_sim_pars:
   use_miscalibration: true
   DEBUG_noEmodes: false
 noise_sim_pars:
-  n_sim: 200
+  n_sim: 100
   include_nhits: true
   seed: 42
   experiments:
@@ -256,6 +256,7 @@ noise_sim_pars:
       - 402.0
       noise_option: white_noise
   DEBUG_save_TRUEnoise_simulations: false
+  split_AB: true
 cl2r_pars:
   dust_marg: false
   sync_marg: false

@@ -484,6 +484,31 @@ class NoiseSimConfig(StrictModel):
         default_factory=lambda: {"SO": SOConfig()}
     )
     DEBUG_save_TRUEnoise_simulations: bool = False
+    split_AB: bool = True
+    """If True, generate two independent sets A and B of ``n_sim`` noise realisations each
+    (``2 * n_sim`` in total, all in the same ``noise_maps`` folder).
+
+    Set A (indices ``0 .. n_sim-1``) is used to estimate the noise covariance;
+    set B (indices ``n_sim .. 2*n_sim-1``) is propagated through the component
+    separation to estimate the post-compsep noise spectra (sky sim ``i`` uses ``ids_B[i]``).
+    """
+
+    @property
+    def n_sim_total(self) -> int | None:
+        """Total number of noise realisations (``2 * n_sim`` if ``split_AB``)."""
+        if self.n_sim is None:
+            return None
+        return 2 * self.n_sim if self.split_AB else self.n_sim
+
+    @property
+    def ids_A(self) -> range:
+        """Realisations used for the noise covariance."""
+        return range(self.n_sim)
+
+    @property
+    def ids_B(self) -> range:
+        """Realisations propagated through comp-sep (same as A if not ``split_AB``)."""
+        return range(self.n_sim, 2 * self.n_sim) if self.split_AB else range(self.n_sim)
 
 def default_prior_bounds() -> dict[str, list[float]]:
     return {

@@ -440,14 +440,31 @@ def noise_spectra_estimator(
     comm, rank, size = get_world()
     root = 0
 
-    n_sim_noise = config.noise_sim_pars.n_sim
-    int_n_sim_noise = (
-        1
-        if n_sim_noise is None or config.noise_sim_pars.DEBUG_save_TRUEnoise_simulations
-        else n_sim_noise
-    )
+    # Filtre : compsep divergée -> pas de propagation du bruit pour cette simu
+    if id_sim_sky is not None:
+        bad = out_of_bounds_spectral_params(manager, id_sim_sky)
+        if bad:
+            if rank == root:
+                logger.warning(
+                    f"Simu {id_sim_sky} filtrée (paramètre spectral hors de "
+                    f"[-{SPECTRAL_PARAM_BOUND}, {SPECTRAL_PARAM_BOUND}]) : {bad}. "
+                    "Spectres de bruit non calculés."
+                )
+            return id_sim_sky
+
+    noise_pars = config.noise_sim_pars
+    n_sim_noise = noise_pars.n_sim
+    if n_sim_noise is None or noise_pars.DEBUG_save_TRUEnoise_simulations:
+        all_realisations = np.arange(1)
+    elif noise_pars.split_AB and id_sim_sky is not None:
+        # Une seule réalisation du jeu B par simu de ciel : la moyenne se fait sur les sims
+        # de ciel ensuite (aggregate_mean_noise_spectra).
+        all_realisations = np.array([noise_pars.ids_B[id_sim_sky]])
+    else:
+        all_realisations = np.arange(n_sim_noise)
+    int_n_sim_noise = len(all_realisations)
     # La répartition se fait ICI : dans la fille, get_world() verrait size=1.
-    rank_realisations = np.array_split(np.arange(int_n_sim_noise), size)[rank]
+    rank_realisations = np.array_split(all_realisations, size)[rank]
 
     local_sum = {}
     failed = False
@@ -508,6 +525,81 @@ def noise_spectra_estimator(
         np.savez(fname, **mean_noise_spectra)
 
     return id_sim_sky
+
+SPECTRAL_PARAM_BOUND = 5.0
+
+
+def out_of_bounds_spectral_params(
+    manager: DataManager, id_sim: int, bound: float = SPECTRAL_PARAM_BOUND
+) -> dict[str, float]:
+    """Paramètres spectraux (tout sauf les angles) de la compsep de la simu ``id_sim``
+    tels que |valeur| > bound. Dictionnaire vide si la compsep est acceptable."""
+    with np.load(manager.get_path_to_compsep_results(id_sim), allow_pickle=True) as f:
+        params = {str(n): float(v) for n, v in zip(f["params"], f["x"])}
+    return {k: v for k, v in params.items() if not k.startswith("angle_") and abs(v) > bound}
+
+
+def find_diverged_sims(config: Config, manager: DataManager) -> dict[int, dict[str, float]]:
+    """Simus dont un paramètre spectral sort de [-SPECTRAL_PARAM_BOUND, SPECTRAL_PARAM_BOUND]."""
+    diverged = {}
+    for i in range(config.map_sim_pars.n_sim):
+        bad = out_of_bounds_spectral_params(manager, i)
+        if bad:
+            diverged[i] = bad
+    return diverged
+
+
+def aggregate_mean_noise_spectra(config: Config, manager: DataManager) -> None:
+    """Moyenne sur les simus de ciel des spectres de bruit à une réalisation (jeu B).
+
+    Les simus dont un paramètre spectral sort de [-5, 5] (find_diverged_sims) sont exclues.
+    Écrit la moyenne (utilisée par cl2r) et la dispersion entre sims, qui permet de
+    vérifier que les variations des W_i restent négligeables devant la variance du bruit.
+    """
+    n_sim_total_sky = config.map_sim_pars.n_sim
+    diverged = find_diverged_sims(config, manager)
+    kept = [i for i in range(n_sim_total_sky) if i not in diverged]
+    if diverged:
+        logger.warning(
+            f"Spectres de bruit : {len(diverged)}/{n_sim_total_sky} simus exclues de la moyenne "
+            f"(paramètre spectral hors de [-{SPECTRAL_PARAM_BOUND}, {SPECTRAL_PARAM_BOUND}]) : "
+            f"{sorted(diverged)}"
+        )
+        for i, bad in sorted(diverged.items()):
+            logger.warning(f"  simu {i} exclue : {bad}")
+    else:
+        logger.info(
+            f"Spectres de bruit : aucune simu exclue de la moyenne (tous les paramètres "
+            f"spectraux dans [-{SPECTRAL_PARAM_BOUND}, {SPECTRAL_PARAM_BOUND}])."
+        )
+    if not kept:
+        raise RuntimeError("Toutes les simus ont été exclues : impossible de calculer N_mean.")
+    n_sim_sky = len(kept)
+
+    spectra = {}
+    for i in kept:
+        fname = manager.get_path_to_noise_spectra_cross_components(i)
+        if not fname.exists():
+            raise FileNotFoundError(f"Spectres de bruit absents pour la simu {i} : {fname}")
+        with np.load(fname) as f:
+            for key in f.files:
+                spectra.setdefault(key, []).append(f[key])
+
+    mean = {key: np.mean(vals, axis=0) for key, vals in spectra.items()}
+    std = {key: np.std(vals, axis=0, ddof=1) for key, vals in spectra.items()} if n_sim_sky > 1 else {}
+
+    np.savez(manager.path_to_mean_noise_spectra_cross_components, **mean)
+    logger.info(
+        f"Saved mean noise spectra over {n_sim_sky} sky sims (sur {n_sim_total_sky}) to "
+        f"{manager.path_to_mean_noise_spectra_cross_components}"
+    )
+    if std:
+        np.savez(manager.path_to_std_noise_spectra_cross_components, **std)
+        key = "Noise_CMBxNoise_CMB"
+        if key in mean:
+            rel_err_BB = std[key][3] / (np.abs(mean[key][3]) * np.sqrt(n_sim_sky))
+            logger.info(f"Erreur relative sur N_mean CMB BB par bin : {rel_err_BB}")
+
 
 def build_Lambda(A: np.ndarray, angles: np.ndarray) -> np.ndarray:
     """Λ = C A .
@@ -843,12 +935,29 @@ def main():
                         help="calcule seulement le bruit analytique, sans la boucle MC")
     parser.add_argument("--compare", action="store_true",
                         help="compare les spectres de bruit MC et analytiques (avec --analytic_only)")
+    parser.add_argument("--aggregate_only", action="store_true",
+                        help="avec split_AB : calcule seulement la moyenne des spectres sur les simus de ciel")
     parser.add_argument("--n_real_nl", type=int, default=None,
                         help="nombre de réalisations de bruit pour estimer les N_ell par fréquence (défaut : toutes)")
     args = parser.parse_args()
 
     config = Config.load_yaml(args.config)
     manager = DataManager(config)
+
+    noise_pars = config.noise_sim_pars
+    use_split_AB = noise_pars.split_AB and config.map_sim_pars.n_sim > 0
+    if use_split_AB and noise_pars.n_sim < config.map_sim_pars.n_sim:
+        raise ValueError(
+            f"split_AB : il faut au moins une réalisation du jeu B par simu de ciel "
+            f"(noise n_sim={noise_pars.n_sim} < sky n_sim={config.map_sim_pars.n_sim})"
+        )
+
+    if args.aggregate_only:
+        if not use_split_AB:
+            raise ValueError("--aggregate_only n'a de sens qu'avec split_AB et des simus de ciel")
+        if rank == 0:
+            aggregate_mean_noise_spectra(config, manager)
+        return
 
     if rank == 0:
         manager.dump_config()
@@ -898,6 +1007,8 @@ def main():
             logger.info(
                 f"Finished noise spectra estimation for sky simulation {result + 1}/{n_sim_sky}"
             )
+        if use_split_AB and rank == 0:
+            aggregate_mean_noise_spectra(config, manager)
 
 
 if __name__ == "__main__":
