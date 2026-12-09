@@ -6,24 +6,12 @@ import healpy as hp
 import numpy as np
 import pymaster as nmt
 from numpy.typing import NDArray
-from pixell import enmap
 
 from megatop.config import CAMBCosmoPars
 from megatop.landscapes import AbstractLandscape
 from megatop.utils import logger
 
 HEALPY_DATA_PATH = os.getenv("HEALPY_LOCAL_DATA", None)
-
-
-def _car_deconvolve_pixwin(maps: NDArray, wcs) -> enmap.ndmap:
-    """Deconvolve the CAR pixel window from `maps` in map space.
-
-    The mocker applies the (anisotropic) CAR pixel window with `enmap.apply_window`;
-    NaMaster's `beam=` only takes a 1-D `b_ell`, so the window cannot be folded there.
-    We remove it symmetrically (`pow=-1`) before building the `NmtField`, leaving only
-    the Gaussian beam to be deconvolved by NaMaster.
-    """
-    return enmap.apply_window(enmap.enmap(np.asarray(maps), wcs), pow=-1)
 
 
 CAMBSpectraKey = Literal[
@@ -98,18 +86,13 @@ def compute_auto_cross_cl_from_maps_dict(
     landscape: AbstractLandscape,
 ):
     # A CAR landscape selects CAR fields (pymaster builds them on the CAR geometry from
-    # its wcs); the CAR pixel window is removed in map space beforehand.
+    # its wcs); the CAR pixel window was already removed in preprocessing.
     fields = []
     for key in maps_dict:
-        maps = (
-            _car_deconvolve_pixwin(maps_dict[key], landscape.wcs)
-            if landscape.is_car
-            else maps_dict[key]
-        )
         fields.append(
             nmt.NmtField(
                 mask=analysis_mask,
-                maps=maps,
+                maps=maps_dict[key],
                 spin=2,
                 beam=beam,
                 purify_e=purify_e,
@@ -164,8 +147,8 @@ def compute_auto_cross_cl_from_maps_dict(
 def get_common_beam_wpix(common_beam_fwhm_arcmin: float, landscape, lmax: int):
     Bl_gauss_common = hp.gauss_beam(np.radians(common_beam_fwhm_arcmin / 60.0), lmax=lmax, pol=True)
     if landscape.is_car:
-        # CAR pixel window is anisotropic and handled in map space; the NaMaster
-        # beam is the Gaussian common beam only.
+        # CAR pixel window is anisotropic and removed in map space during
+        # preprocessing; the NaMaster beam is the Gaussian common beam only.
         return Bl_gauss_common[:, 1]
     wpix_out = hp.pixwin(
         landscape.working_nside(lmax), pol=True, lmax=lmax, datapath=HEALPY_DATA_PATH
@@ -287,12 +270,9 @@ def spectra_from_namaster(
     for f in range(freq_noise_maps.shape[0]):
         beam_f = beam[f] if beam is not None else None
 
-        maps_f = freq_noise_maps[f, 1:]
-        if landscape.is_car:
-            maps_f = _car_deconvolve_pixwin(maps_f, landscape.wcs)
         fields = nmt.NmtField(
             mask_analysis,
-            maps_f,
+            freq_noise_maps[f, 1:],
             beam=beam_f,
             purify_e=purify_e,
             purify_b=purify_b,

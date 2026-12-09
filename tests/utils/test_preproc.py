@@ -3,6 +3,7 @@ import numpy as np
 import pytest
 from pixell import enmap, utils
 
+import megatop.utils.harmonic as hu
 from megatop.landscapes import CARLandscape
 from megatop.utils import preproc
 
@@ -59,3 +60,31 @@ def test_read_input_maps_car(tmp_path):
     maps = preproc.read_input_maps(paths, landscape)
     assert all(isinstance(m, enmap.ndmap) for m in maps)
     assert maps[0].shape == (3, *shape[-2:])
+
+
+def test_common_beam_car_removes_pixel_window():
+    # The mocker applies the CAR pixel window with enmap.apply_window; preprocessing must
+    # remove it (on the unmasked map) so the output equals the window-free SHT round trip.
+    landscape, shape, wcs = _car_landscape()
+    lmax = 2 * 16
+    m = landscape.synfast(np.ones((4, lmax + 1)), lmax=lmax, seed=[0])
+    # Same input and common beam: only the window removal and the SHT round trip remain.
+    out = preproc.common_beam_and_nside(0, 30.0, [30.0], [enmap.apply_window(m, pow=1)], lmax)
+    alms = hu.map2alm(m, spin=[0, 2], lmax=lmax)
+    expected = hu.alm2map(alms, spin=[0, 2], shape=m.shape, wcs=wcs, lmax=lmax)
+    assert np.allclose(out[0], expected)
+
+
+def test_read_map_car_rejects_other_geometry(tmp_path):
+    landscape, shape, wcs = _car_landscape()
+    # Same pixel shape, patch shifted by 1 degree: must not be read silently.
+    shifted_shape, shifted_wcs = enmap.geometry(
+        pos=[[-4 * utils.degree, -5 * utils.degree], [6 * utils.degree, 5 * utils.degree]],
+        res=0.5 * utils.degree,
+        proj="car",
+    )
+    assert shifted_shape == shape
+    p = tmp_path / "shifted.fits"
+    enmap.write_map(str(p), enmap.zeros((3, *shifted_shape), shifted_wcs))
+    with pytest.raises(ValueError, match="does not match the configured geometry"):
+        landscape.read_map(p)

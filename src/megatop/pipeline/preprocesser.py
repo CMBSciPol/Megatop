@@ -48,7 +48,8 @@ def preprocess_map(
         np.asarray(config.pre_proc_pars.common_beam_correction) == np.asarray(config.beams)
     )
 
-    if beams_match and not use_harmonic:
+    # CAR always goes through common_beam_and_nside: that is where its pixel window is removed.
+    if beams_match and not use_harmonic and not config.is_car:
         logger.info("Common beam correction is the same as the input beam, no need to apply it.")
         freq_maps_convolved = np.array(input_maps, dtype="float64")
     else:

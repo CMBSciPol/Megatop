@@ -31,9 +31,10 @@ def common_beam_and_nside(
 ):
     # TODO: remove DEBUGtruncatealms and DEBUGlm_range after testing
     if isinstance(freq_maps[0], enmap.ndmap):
-        # CAR: input and output share the same geometry, so the pixel window is
-        # unchanged (no hp.pixwin equivalent); apply only the Gaussian common-beam
-        # ratio in harmonic space and re-synthesise on the input CAR grid.
+        # CAR: input and output share the same geometry. The (anisotropic) CAR pixel
+        # window is deconvolved in map space on the full, unmasked patch; then the
+        # Gaussian common-beam ratio is applied in harmonic space and the map is
+        # re-synthesised on the input CAR grid. Outputs carry no pixel window.
         return _common_beam_car(
             common_beam,
             frequency_beams,
@@ -127,7 +128,13 @@ def _common_beam_car(
     DEBUGtruncatealms: bool = False,
     DEBUGlm_range: tuple[int, int] | None = None,
 ):
-    """CAR common-beam correction (no pixel window — see [`common_beam_and_nside`][..])."""
+    """CAR common-beam correction and pixel-window deconvolution.
+
+    The pixel window is removed with `enmap.apply_window(pow=-1)` *before* any masking:
+    it is FFT-based on the periodic patch, so it exactly undoes the mocker's
+    `apply_window(pow=1)` only on the full map (on a masked map the sharp mask edge
+    rings into the analysis region). See [`common_beam_and_nside`][..].
+    """
     logger.info(f"Common beam correction -> {common_beam} arcmin (CAR, same geometry)")
     Bl_gauss_common = hu.gauss_beam(common_beam, lmax, pol=True)
 
@@ -138,7 +145,7 @@ def _common_beam_car(
         Bl_gauss_fwhm = hu.gauss_beam(beam, lmax, pol=True)
         bl_correction = Bl_gauss_common / Bl_gauss_fwhm
 
-        m = freq_maps[i_beam]
+        m = enmap.apply_window(freq_maps[i_beam], pow=-1)
         alms_in = hu.map2alm(m, spin=[0, 2], lmax=lmax)
         hu.almxfl(alms_in[0], bl_correction[:, 0], inplace=True)
         hu.almxfl(alms_in[1:], bl_correction[:, 1], inplace=True)

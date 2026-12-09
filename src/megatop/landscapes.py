@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Generic, TypeVar
 
 import healpy as hp
 import numpy as np
-from pixell import enmap, reproject
+from pixell import enmap, reproject, wcsutils
 
 import megatop.utils.harmonic as hu
 
@@ -306,9 +306,21 @@ class CARLandscape(AbstractLandscape[enmap.ndmap]):
         return enmap.zeros((*pre_shape, *self.shape[-2:]), wcs=self.wcs, dtype=dtype)
 
     def read_map(self, path: PathLike, *, field: int | Sequence[int] | None = None) -> enmap.ndmap:
-        """Read a CAR map via `pixell` (`field` is ignored)."""
+        """Read a CAR map via `pixell` (`field` is ignored).
+
+        Raises:
+            ValueError: if the map's pixel geometry (shape and `wcs`) differs from this
+                landscape's, which would otherwise silently misalign it with the run.
+        """
         del field
-        return enmap.read_map(str(path))
+        m = enmap.read_map(str(path))
+        if m.shape[-2:] != self.pixel_shape or not wcsutils.equal(m.wcs, self.wcs, tol=1e-10):
+            msg = (
+                f"{path}: CAR geometry {m.shape[-2:]}, {m.wcs} does not match the configured "
+                f"geometry {self.pixel_shape}, {self.wcs}"
+            )
+            raise ValueError(msg)
+        return m
 
     def write_map(self, path: PathLike, m: enmap.ndmap, *, dtype: npt.DTypeLike = None) -> None:
         """Write a CAR map via `pixell`, casting to `dtype` if given."""
