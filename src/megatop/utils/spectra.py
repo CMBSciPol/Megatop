@@ -7,6 +7,7 @@ import numpy as np
 import pymaster as nmt
 from numpy.typing import NDArray
 
+import megatop.utils.harmonic as hu
 from megatop.config import CAMBCosmoPars
 from megatop.utils import logger
 
@@ -142,48 +143,9 @@ def get_common_beam_wpix(common_beam_fwhm_arcmin: float, nside: int, lmax: int):
     wpix_out = hp.pixwin(
         nside, pol=True, lmax=lmax, datapath=HEALPY_DATA_PATH
     )  # Pixel window function of output maps
-    Bl_gauss_common = hp.gauss_beam(np.radians(common_beam_fwhm_arcmin / 60.0), lmax=lmax, pol=True)
+    Bl_gauss_common = hu.gauss_beam(common_beam_fwhm_arcmin, lmax, pol=True)
 
     return Bl_gauss_common[:, 1] * wpix_out[1]  # TODO only polarisation one ?
-
-
-def get_effective_beam_noise_preproc(freqs, A, beams, nside: int, lmax: int):
-    wpix_out = hp.pixwin(
-        nside,
-        pol=True,
-        lmax=lmax,
-        datapath=HEALPY_DATA_PATH,
-    )  # Pixel window function of output maps
-    Bl_gauss_common = 1
-
-    beam_correction = []
-    for i_f in range(len(freqs)):
-        Bl_gauss_fwhm = hp.gauss_beam(np.radians(beams[i_f] / 60), lmax=lmax, pol=True)
-        bl_correction = Bl_gauss_common / Bl_gauss_fwhm
-
-        sm_corr_P = bl_correction[:, 1] * wpix_out[1]  # Ignoring T
-        beam_correction.append(sm_corr_P)
-    beam_correction = np.array(beam_correction)
-
-    # Would probably be better to use W but it's last dimension is a map, which makes things ill defined
-    return np.einsum("fc, fl, fk->ckl", A, beam_correction, A)
-
-
-def get_effective_common_beam(beam_fwhm_arcmin: float, frequencies, nside: int, lmax: int, A):
-    wpix_out = hp.pixwin(
-        nside, pol=True, lmax=lmax, datapath=HEALPY_DATA_PATH
-    )  # Pixel window function of output maps
-    Bl_gauss_common = hp.gauss_beam(
-        np.radians(beam_fwhm_arcmin / 60),
-        lmax=lmax,
-        pol=True,
-    )
-
-    beam_P = Bl_gauss_common[:, 1] * wpix_out[1]  # Ignoring T
-
-    beam_P_freq_array = np.array([beam_P for i in range(len(frequencies))])  # TODO NOT NICE
-    # Would probably be better to use W but it's last dimension is a map, which makes things ill defined
-    return np.einsum("fc, fl, fk->ckl", A, beam_P_freq_array, A)
 
 
 def initialize_nmt_workspace(

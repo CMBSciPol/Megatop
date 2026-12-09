@@ -24,6 +24,7 @@ from scipy.linalg import sqrtm
 import megatop.utils.harmonic as hu
 from megatop import Config, DataManager
 from megatop.utils import Timer, logger
+from megatop.utils.beam import get_bls
 from megatop.utils.binning import load_nmt_binning
 from megatop.utils.mpi import get_world
 from megatop.utils.preproc import common_beam_and_nside
@@ -71,13 +72,13 @@ def _preprocess_noise_maps(config: Config, manager: DataManager, id_real: int | 
         logger.debug(f"Importing noise map: {noise_filename}")
         noise_freq_maps.append(hp.read_map(noise_filename, field=None, dtype=np.float64))
 
-    # Always go through common_beam_and_nside even when common_beam == beams (no actual beam
+    # Always go through common_beam_and_nside even when common beam == input beams (no actual beam
     # correction). The map2alm→alm2map cycle bandlimits pixel-space noise maps to config.lmax,
     # preventing aliasing from modes above lmax into the analysis bins.
     return common_beam_and_nside(
         nside=config.nside,
         common_beam=config.pre_proc_pars.common_beam_correction,
-        frequency_beams=config.beams,
+        frequency_bls=get_bls(config, manager, config.lmax),
         freq_maps=noise_freq_maps,
         lmax=config.lmax,
     )

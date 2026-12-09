@@ -277,19 +277,19 @@ def include_hits_noise(noise_maps, common_nhits_map, binary_mask):
     return noise_maps
 
 
-def beam_winpix_correction(freq_map, beam_FWHM: float, lmax: int):
+def beam_winpix_correction(freq_map, bl, lmax: int):
+    """Convolve a (T, Q, U) map with the beam ``bl`` (shape ``(2, lmax+1)``: T, P) and the pixel window."""
     # here lmax seems to play an important role
-    logger.info(f"Convolving channel with {beam_FWHM} arcmin beam.")
+    logger.info("Convolving channel with beam.")
     # geometry comes from the input map: an enmap means CAR, ndarray means HEALPix
     car = isinstance(freq_map, enmap.ndmap)
     alms_in = hu.map2alm(freq_map, spin=[0, 2], lmax=lmax)
-    Bl_gauss_fwhm = hu.gauss_beam(beam_FWHM, lmax, pol=True)
 
     if car:
-        # apply the (Gaussian) beam in harmonic space, then the CAR pixel window
+        # apply the beam in harmonic space, then the CAR pixel window
         # in map space via enmap.apply_window
-        hu.almxfl(alms_in[0], Bl_gauss_fwhm[:, 0], inplace=True)
-        hu.almxfl(alms_in[1:], Bl_gauss_fwhm[:, 1], inplace=True)
+        hu.almxfl(alms_in[0], bl[0], inplace=True)
+        hu.almxfl(alms_in[1:], bl[1], inplace=True)
         out = hu.alm2map(alms_in, spin=[0, 2], shape=freq_map.shape, wcs=freq_map.wcs, lmax=lmax)
         return enmap.apply_window(out, pow=1)
 
@@ -301,8 +301,8 @@ def beam_winpix_correction(freq_map, beam_FWHM: float, lmax: int):
         datapath=HEALPY_DATA_PATH,
     )  # Pixel window function of input maps
 
-    sm_corr_T = Bl_gauss_fwhm[:, 0] * wpix_in[0]
-    sm_corr_P = Bl_gauss_fwhm[:, 1] * wpix_in[1]
+    sm_corr_T = bl[0] * wpix_in[0]
+    sm_corr_P = bl[1] * wpix_in[1]
 
     # change beam and wpix
     hu.almxfl(alms_in[0], sm_corr_T, inplace=True)

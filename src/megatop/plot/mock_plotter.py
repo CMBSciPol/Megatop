@@ -11,6 +11,7 @@ from megatop import Config, DataManager
 from megatop.config import NoiseOption
 from megatop.pipeline.mocker import get_noise
 from megatop.utils import Timer, logger, mask, mock, passband
+from megatop.utils.beam import get_bls
 from megatop.utils.mask import apply_binary_mask
 from megatop.utils.mock import get_noise_experiment
 from megatop.utils.plot import freq_maps_plotter, plotTTEEBB, plotTTEEBB_diff
@@ -77,9 +78,10 @@ def plot_fg_sims(manager: DataManager, config: Config, maps=True, cls=True):
     )
     fg_freq_maps_beamed = np.zeros_like(fg_freq_maps)
 
+    bls = get_bls(config, manager, config.lmax)
     for i_f, _f in enumerate(config.frequencies):
         fg_freq_maps_beamed[i_f] = mock.beam_winpix_correction(
-            fg_freq_maps[i_f], config.beams[i_f], config.lmax
+            fg_freq_maps[i_f], bls[i_f], config.lmax
         )
     binary_mask = config.landscape.read_map(manager.path_to_binary_mask)
 

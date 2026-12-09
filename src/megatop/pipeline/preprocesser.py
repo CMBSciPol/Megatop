@@ -8,10 +8,11 @@ from scipy.linalg import sqrtm
 
 from megatop import Config, DataManager
 from megatop.utils import Timer, logger
+from megatop.utils.beam import get_bls
 from megatop.utils.binning import load_nmt_binning
 from megatop.utils.mask import apply_binary_mask
 from megatop.utils.mpi import get_world
-from megatop.utils.preproc import alm_common_beam, common_beam_and_nside, read_input_maps
+from megatop.utils.preproc import common_beam_and_nside, masked_alms, read_input_maps
 
 
 def homemade_unbin_cell(binned_cell, nmt_bins):
@@ -44,22 +45,18 @@ def preprocess_map(
     )
 
     use_harmonic = config.parametric_sep_pars.use_harmonic_compsep
-    beams_match = np.all(
-        np.asarray(config.pre_proc_pars.common_beam_correction) == np.asarray(config.beams)
-    )
 
-    if beams_match and not use_harmonic:
-        logger.info("Common beam correction is the same as the input beam, no need to apply it.")
-        freq_maps_convolved = np.array(input_maps, dtype="float64")
-    else:
-        freq_maps_convolved = common_beam_and_nside(
-            nside=config.nside,
-            common_beam=config.pre_proc_pars.common_beam_correction,
-            frequency_beams=config.beams,
-            freq_maps=input_maps,
-            lmax=config.lmax,
-        )
-        logger.info(f"Pre-processed maps have shape: {freq_maps_convolved.shape}")
+    # Always go through common_beam_and_nside, even when the input beams already match the
+    # common beam: this also band-limits the maps to config.lmax and sets the nside, exactly
+    # as done for the noise simulations in noise_preprocesser.
+    freq_maps_convolved = common_beam_and_nside(
+        nside=config.nside,
+        common_beam=config.pre_proc_pars.common_beam_correction,
+        frequency_bls=get_bls(config, manager, config.lmax),
+        freq_maps=input_maps,
+        lmax=config.lmax,
+    )
+    logger.info(f"Pre-processed maps have shape: {freq_maps_convolved.shape}")
 
     if not use_harmonic:
         if mask_output:
@@ -70,10 +67,8 @@ def preprocess_map(
     logger.info("Using harmonic pipeline for component separation. Pre-processing will output alms")
     analysis_mask = hp.read_map(manager.path_to_analysis_mask)
 
-    freq_alms_convolved = alm_common_beam(
-        common_beam=config.pre_proc_pars.common_beam_correction,
-        frequency_beams=config.beams,
-        freq_maps=np.array(input_maps),
+    freq_alms_convolved = masked_alms(
+        freq_maps=freq_maps_convolved,
         analysis_mask=analysis_mask,
         harmonic_analysis_lmax=config.parametric_sep_pars.harmonic_lmax,
     )

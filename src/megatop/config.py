@@ -186,7 +186,13 @@ class MapSetConfig(StrictModel):
 
     freq_tag: int
     exp_tag: str
-    beam: float
+    beam: float | None = None
+    """Gaussian beam FWHM in arcminutes. Used only if ``beam_file`` is not set."""
+    beam_file: Path | None = None
+    """Beam transfer function file (``.npz``, or text with columns ``ell b_T [b_P]``).
+    Relative paths are resolved against ``data_dirs.root / data_dirs.beams``."""
+    beam_file_key: str = "B_l"
+    """Array to read from an ``.npz`` ``beam_file``."""
     file_prefix: str = ""
     noise_prefix: str = "noise_"
     simfoTF_prefix: str = "simforTF_"
@@ -212,6 +218,13 @@ class MapSetConfig(StrictModel):
                 "Need to give either a depth map or a nhits_map (which can be SO_nominal) "
                 "for MapSetConfig in config."
             )
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def require_beam_or_beam_file(self):
+        if self.beam is None and self.beam_file is None:
+            msg = "Need to give either a beam FWHM (beam) or a beam_file for MapSetConfig."
             raise ValueError(msg)
         return self
 
@@ -647,8 +660,8 @@ class Config(StrictModel):
         return [map_set.freq_tag for map_set in self.map_sets]
 
     @property
-    def beams(self) -> list[float]:
-        """The list of beam FWHMs (in arcminutes)"""
+    def beams(self) -> list[float | None]:
+        """The list of beam FWHMs (in arcminutes); ``None`` where only a beam_file is given"""
         return [map_set.beam for map_set in self.map_sets]
 
     @property

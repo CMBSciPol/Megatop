@@ -27,8 +27,8 @@ def spectra_estimation(manager: DataManager, config: Config, id_sim: int):
     analysis_mask = hp.read_map(manager.path_to_analysis_mask)
     binary_mask = hp.read_map(manager.path_to_binary_mask).astype(bool)
 
-    # Generating effective beam
-    # TODO: If input maps are used instead of preprocessed ones, the effective beam after compsep must be computed.
+    # Generating effective beam: after preprocessing, all frequency maps (hence all components)
+    # share the common beam and the pixel window at config.nside.
     effective_beam_CMB = get_common_beam_wpix(
         config.pre_proc_pars.common_beam_correction, config.nside, config.lmax
     )

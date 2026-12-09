@@ -80,7 +80,8 @@ def harmonic_comp_sep_interface(manager: DataManager, config: Config, id_sim: in
     invN = get_and_format_inv_Nl(manager, config)
     invNlm = None
 
-    instrument["fwhm"] = [None] * 6  # we don't correct for the beam inside the harmonic compsep
+    # we don't correct for the beam inside the harmonic compsep
+    instrument["fwhm"] = [None] * len(config.frequencies)
     std_instr = fg.observation_helpers.standardize_instrument(instrument)
 
     with Timer("load-alms"):

@@ -15,6 +15,7 @@ from megatop.config import (
 )
 from megatop.landscapes import HealpixLandscape
 from megatop.utils import mock
+from megatop.utils.beam import gaussian_bl
 
 NSIDE = 8
 RNG = np.random.default_rng()
@@ -149,7 +150,8 @@ def test_hit_map():
 
 def test_beam():
     freq_map = RNG.random((3, hp.nside2npix(NSIDE)))
-    freq_map_beamed = mock.beam_winpix_correction(freq_map=freq_map, beam_FWHM=100, lmax=2 * NSIDE)
+    bl = gaussian_bl(100, 2 * NSIDE)
+    freq_map_beamed = mock.beam_winpix_correction(freq_map=freq_map, bl=bl, lmax=2 * NSIDE)
     assert np.all(np.isfinite(freq_map_beamed))
     assert freq_map.shape == freq_map_beamed.shape
 
@@ -186,7 +188,7 @@ def test_spectra_noise_car(tmp_path):
 def test_beam_car(tmp_path):
     cfg, shape = make_car_config(tmp_path)
     freq_map = enmap.enmap(RNG.random((3, *shape[-2:])), cfg.geometry[1])
-    beamed = mock.beam_winpix_correction(freq_map, beam_FWHM=30, lmax=cfg.lmax)
+    beamed = mock.beam_winpix_correction(freq_map, bl=gaussian_bl(30, cfg.lmax), lmax=cfg.lmax)
     assert isinstance(beamed, enmap.ndmap)
     assert beamed.shape == freq_map.shape
     assert np.all(np.isfinite(beamed))

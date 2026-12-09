@@ -22,12 +22,10 @@ def init_workspace(config: Config, manager: DataManager):
     analysis_mask = hp.read_map(manager.path_to_analysis_mask)
     nmt_bins = load_nmt_binning(manager)
 
-    # Getting effective beam TODO: add case for input maps (no preproc)
+    # Effective beam: after preprocessing, all frequency maps (hence all components) share
+    # the common beam and the pixel window at config.nside.
     effective_beam_CMB = get_common_beam_wpix(
         config.pre_proc_pars.common_beam_correction, config.nside, config.lmax
-    )
-    logger.warning(
-        "We are only using the CMB effective beam in the noise spectra estimation\nIf you want to use the effective beam for the other components, please update the code"
     )
     # Initializing workspace
     with Timer("init-namaster-workspace"):

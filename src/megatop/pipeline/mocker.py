@@ -12,6 +12,7 @@ from numpy.typing import NDArray
 import megatop.utils.harmonic as hu
 from megatop import Config, DataManager
 from megatop.utils import Timer, function_timer, logger, mask, mock, passband
+from megatop.utils.beam import get_bls
 from megatop.utils.mpi import get_world
 from megatop.utils.TF_utils import get_alms_from_cls, power_law_cl
 
@@ -303,8 +304,9 @@ def func_signal(
 
     # apply beam and pixel window function correction
     with Timer("beam-freq-maps"):
+        bls = get_bls(config, manager, config.lmax)
         for i_f, _f in enumerate(config.frequencies):
-            sky[i_f] = mock.beam_winpix_correction(sky[i_f], config.beams[i_f], config.lmax)
+            sky[i_f] = mock.beam_winpix_correction(sky[i_f], bls[i_f], config.lmax)
 
     # apply filtering
     if obsmat_funcs is not None:
