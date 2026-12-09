@@ -1,4 +1,5 @@
 import os
+import copy
 import multiprocessing as mp
 
 import argparse
@@ -24,6 +25,16 @@ from megatop.utils.compsep import (  # noqa: E402
 from megatop.utils.mpi import get_world  # noqa: E402
 from megatop.utils.utils import MemoryUsage  # noqa: E402
 from megatop.utils.preproc import common_beam_and_nside  # noqa: E402
+from megatop.pipeline.pixel_noisecov_estimater import (  # noqa: E402
+    degrade_maps,
+    path_to_pixel_noisecov_lowres,
+)
+
+
+def degrade_mask(mask_map, nside_out):
+    """Ne garde que les pixels basse résolution entièrement dans le masque
+    (pas de mélange avec les zéros du bord lors du ud_grade)."""
+    return (hp.ud_grade(np.asarray(mask_map, dtype=float), nside_out) > 0.999).astype(float)
 
 def _test_N_alm_format(N_alm):
     inv_N_alm = 1 / N_alm
@@ -604,11 +615,94 @@ def megabuster_comp_sep(
     #angles_prior_dict = {"angle_central_value": config.angle_central_value, "angle_uncertainty": config.angle_uncertainty}
     angles_names = [f'angle_{i}' for i in range(len(config.angle_uncertainty))]
     #if megabuster_options["use_calibration_matrix"]:
-    #solver_name = "ADABK0"
+    solver_name = "ADABK0"
     #solver_name="scipy_tnc"
-    solver_name="optax_lbfgs"
+    #solver_name="optax_lbfgs"
 
     # import IPython; IPython.embed()
+
+    # ------------------------------------------------------------------
+    # Estimation des paramètres à basse résolution (si degraded_nside est défini),
+    # puis application des paramètres estimés aux cartes à config.nside.
+    # ------------------------------------------------------------------
+    degraded_nside = config.noise_cov_pars.degraded_nside
+    res_low = None
+    first_guess_highres = first_guess
+    do_minimization_highres = True
+
+    if degraded_nside is not None and degraded_nside != config.nside:
+        binary_mask_low = {
+            exp: degrade_mask(binary_mask[exp], degraded_nside) for exp in experiments
+        }
+
+        # Cartes du ciel : moyenne par blocs (même fonction que pour la noisecov basse résolution)
+        freq_maps_low = degrade_maps(freq_maps_preprocessed_QU_masked, degraded_nside)
+        for i_m, map_set in enumerate(config.map_sets):
+            _ = mask.apply_binary_mask(
+                freq_maps_low[i_m], binary_mask_low[map_set.exp_tag], unseen=False
+            )
+
+        # Covariance de bruit calculée par l'agrégateur à degraded_nside
+        noisecov_low_fname = path_to_pixel_noisecov_lowres(manager, degraded_nside)
+        logger.info(f"Loading low-resolution covmat from {noisecov_low_fname}")
+        noisecov_low_QU = np.load(noisecov_low_fname)[:, 1:].copy()
+        for i_m, map_set in enumerate(config.map_sets):
+            _ = mask.apply_binary_mask(
+                noisecov_low_QU[i_m], binary_mask_low[map_set.exp_tag], unseen=False
+            )
+        inverse_noisecov_low = np.zeros_like(noisecov_low_QU)
+        inverse_noisecov_low[noisecov_low_QU != 0] = 1.0 / noisecov_low_QU[noisecov_low_QU != 0]
+        invN_matrix_low = {}
+        for exp in experiments:
+            idx = [i for i, m in enumerate(config.map_sets) if m.exp_tag == exp]
+            invN_matrix_low[exp] = inverse_noisecov_low[idx]
+
+        logger.info(f"Fitting compsep parameters at nside {degraded_nside}")
+        res_low = mb.compsep.perform_compsep(
+            config,
+            manager,
+            first_guess_params=first_guess,
+            fixed_params={"temp_dust": 20.0},
+            sky_map=freq_maps_low,
+            real_sky_map=None,
+            frequencies=np.array(config.frequencies),
+            invN_matrix=invN_matrix_low,
+            real_invN_matrix=None,
+            do_minimization=True,
+            binary_mask=binary_mask_low,
+            obs_mat_operator=None,
+            obsmat_operator_rhs=obsmat_operator_rhs,
+            use_calibration_matrix = megabuster_options["use_calibration_matrix"],
+            use_obsmat = megabuster_options["use_obsmat"],
+            # copie : perform_compsep vide ce dictionnaire avec pop()
+            angles_prior_dict = copy.deepcopy(angles_prior_dict),
+            angles_names = angles_names,
+            use_preconditioner_diag=megabuster_options["use_preconditioner_diag"],
+            use_preconditioner_pinv=megabuster_options["use_preconditioner_pinv"],
+            central_freq_op=central_freq_op,
+            matrix_precond=matrix_precond,
+            solver_name=solver_name,
+            dictionary_parameters_minimization=dict_parameters_minimization,
+            dictionary_parameters_CG={
+                "max_steps_CG": megabuster_options["max_steps_CG"],
+                "tol_CG": megabuster_options["tol_CG"],
+            },
+            ordering_parameter=ordering_pars+angles_names,
+            ordering_component=components,
+            dust_nu0=150.0,
+            synchrotron_nu0=150.0,
+            use_hessienne = megabuster_options["use_hessienne"],
+            use_hmc = megabuster_options["use_hmc"],
+            n_warm = megabuster_options["n_warm"],
+            n_samples = megabuster_options["n_samples"],
+            use_bandpass = config.parametric_sep_pars.use_bandpass,
+        )
+        estimated_params = {str(name): res_low.x[i] for i, name in enumerate(res_low.params)}
+        logger.info(f"Parameters estimated at nside {degraded_nside}: {estimated_params}")
+
+        # À config.nside : pas de minimisation, on applique les paramètres estimés
+        first_guess_highres = estimated_params
+        do_minimization_highres = False
 
     if megabuster_options["use_beam_operator"]:
         #res = mb.Back_BO.perform_compsep(
@@ -616,21 +710,21 @@ def megabuster_comp_sep(
         res = mb.compsep.perform_compsep(
             config,
             manager,
-            first_guess_params=first_guess,  # {"beta_dust": np.array(1.54), "beta_pl": np.array(-3.0)},
+            first_guess_params=first_guess_highres,  # {"beta_dust": np.array(1.54), "beta_pl": np.array(-3.0)},
             fixed_params={"temp_dust": 20.0},
             sky_map=freq_maps_preprocessed_QU_masked,
             real_sky_map=real_freq_maps_preprocessed_QU_masked,
             frequencies=np.array(config.frequencies),
             invN_matrix=invN_matrix,
             real_invN_matrix=real_invN_matrix,
-            do_minimization=True,
+            do_minimization=do_minimization_highres,
             binary_mask=binary_mask,
             #binary_mask=None,
             obs_mat_operator=None,
             obsmat_operator_rhs=obsmat_operator_rhs,
             use_calibration_matrix = megabuster_options["use_calibration_matrix"],
             use_obsmat = megabuster_options["use_obsmat"],
-            angles_prior_dict = angles_prior_dict,
+            angles_prior_dict = copy.deepcopy(angles_prior_dict),
             angles_names = angles_names,
             use_preconditioner_diag=megabuster_options["use_preconditioner_diag"],
             use_preconditioner_pinv=megabuster_options["use_preconditioner_pinv"],
@@ -647,8 +741,8 @@ def megabuster_comp_sep(
             dust_nu0=150.0,
             synchrotron_nu0=150.0,
             # components_list=components, #TODO: For future when no_synch options is merged in megabuster
-            use_hessienne = megabuster_options["use_hessienne"],
-            use_hmc = megabuster_options["use_hmc"],
+            use_hessienne = megabuster_options["use_hessienne"] and res_low is None,
+            use_hmc = megabuster_options["use_hmc"] and res_low is None,
             n_warm = megabuster_options["n_warm"],
             n_samples = megabuster_options["n_samples"],
             use_bandpass = config.parametric_sep_pars.use_bandpass,
@@ -657,20 +751,20 @@ def megabuster_comp_sep(
         res = mb.compsep.perform_compsep(
             config,
             manager,
-            first_guess_params=first_guess,  # {"beta_dust": np.array(1.54), "beta_pl": np.array(-3.0)},
+            first_guess_params=first_guess_highres,  # {"beta_dust": np.array(1.54), "beta_pl": np.array(-3.0)},
             fixed_params={"temp_dust": 20.0},
             sky_map=freq_maps_preprocessed_QU_masked,
             real_sky_map=real_freq_maps_preprocessed_QU_masked,
             frequencies=np.array(config.frequencies),
             invN_matrix=invN_matrix,
             real_invN_matrix=real_invN_matrix,
-            do_minimization=True,
+            do_minimization=do_minimization_highres,
             binary_mask=binary_mask,
             obs_mat_operator=None,
             obsmat_operator_rhs=obsmat_operator_rhs,
             use_calibration_matrix = megabuster_options["use_calibration_matrix"],
             use_obsmat = megabuster_options["use_obsmat"],
-            angles_prior_dict = angles_prior_dict,
+            angles_prior_dict = copy.deepcopy(angles_prior_dict),
             angles_names = angles_names,
             use_preconditioner_diag=megabuster_options["use_preconditioner_diag"],
             use_preconditioner_pinv=megabuster_options["use_preconditioner_pinv"],
@@ -687,12 +781,22 @@ def megabuster_comp_sep(
             dust_nu0=150.0,
             synchrotron_nu0=150.0,
             # components_list=components, #TODO: For future when no_synch options is merged in megabuster
-            use_hessienne = megabuster_options["use_hessienne"],
-            use_hmc = megabuster_options["use_hmc"],
+            use_hessienne = megabuster_options["use_hessienne"] and res_low is None,
+            use_hmc = megabuster_options["use_hmc"] and res_low is None,
             n_warm = megabuster_options["n_warm"],
             n_samples = megabuster_options["n_samples"],
             use_bandpass = config.parametric_sep_pars.use_bandpass,
         )
+
+    if res_low is not None:
+        # Statut de la minimisation (faite à basse résolution) et sorties éventuelles
+        # de la hessienne / du HMC calculées à basse résolution
+        res.success = res_low.success
+        res.message = f"[nside {degraded_nside}] {res_low.message}"
+        res.Cov = res_low.Cov
+        res.mean_deg = res_low.mean_deg
+        res.mc_samples = res_low.mc_samples
+        del res_low
 
 
     if config.map2cl_pars.DEBUG_cut_scales and not apply_before_paramestimation:

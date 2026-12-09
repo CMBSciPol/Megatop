@@ -293,6 +293,7 @@ class PreProcessingConfig(StrictModel):
 
 class NoiseCovmatConfig(StrictModel):
     save_preprocessed_noise_maps: bool = True
+    degraded_nside : int | None = None
 
 
 class _MinimizeOptions(StrictModel):
@@ -555,7 +556,7 @@ class Config(StrictModel):
     noise_sim_pars: NoiseSimConfig = Field(default_factory=NoiseSimConfig)
     cl2r_pars: Cl2rConfig = Field(default_factory=Cl2rConfig)
     noise_cov_pars: NoiseCovmatConfig = Field(default_factory=NoiseCovmatConfig)
-    
+
     @model_validator(mode="after")
     def frequencies_and_beams_have_same_length(self):
         if len(self.frequencies) != len(self.beams):

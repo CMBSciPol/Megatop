@@ -274,6 +274,62 @@ def plot_compsep(manager: DataManager, config: Config, id_sim: int | None = None
             component=f"{comp_names[c]} true noise post-compsep",
         )
 
+# Paramètres du triangle plot : None = tous les paramètres de la compsep,
+# sinon une liste de noms, par exemple ["beta_dust", "beta_pl"].
+TRIANGLE_PARAMS = None
+
+
+def plot_compsep_triangle(manager: DataManager, config: Config, data, names, is_angle):
+    """Triangle plot des paramètres estimés sur l'ensemble des simus.
+
+    data : (n_sim, n_params) ; angles en alpha_hat - alpha_true [deg], autres paramètres tels quels.
+    """
+    names = [str(n) for n in names]
+    cols = [i for i, n in enumerate(names) if TRIANGLE_PARAMS is None or n in TRIANGLE_PARAMS]
+
+    # corner ne sait pas tracer une colonne constante (paramètre fixé)
+    constant = [i for i in cols if np.ptp(data[:, i]) == 0]
+    if constant:
+        logger.warning(f"Triangle plot : paramètres constants ignorés : {[names[i] for i in constant]}")
+    cols = [i for i in cols if i not in constant]
+    if len(cols) < 2 or data.shape[0] < 2:
+        logger.warning("Triangle plot : pas assez de paramètres ou de simus, plot ignoré.")
+        return
+
+    angle_labels = get_angle_labels(config)
+    labels = [
+        rf"$\hat\alpha - \alpha_{{\rm true}}$ {angle_labels.get(names[i], names[i])} [deg]"
+        if is_angle[i] else clean_param_label(names[i], angle_labels)
+        for i in cols
+    ]
+    truths = [0.0 if is_angle[i] else None for i in cols]
+
+    fig = corner.corner(
+        data[:, cols],
+        labels=labels,
+        truths=truths,
+        truth_color="mediumvioletred",
+        quantiles=[0.16, 0.5, 0.84],
+        show_titles=True,
+        title_fmt=".4f",
+        title_kwargs={"fontsize": 8},
+        label_kwargs={"fontsize": 8},
+        bins=15,
+        smooth=None,
+        color="darkblue",
+        plot_datapoints=True,
+        plot_density=False,
+        fill_contours=False,
+    )
+    for ax in fig.get_axes():
+        ax.tick_params(axis="both", labelsize=6)
+    fig.suptitle(f"Paramètres de compsep sur {data.shape[0]} simus", fontsize=10)
+    fname = manager.path_to_components_plots / Path("triangle_compsep_params.png")
+    fig.savefig(fname, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    logger.info(f"Triangle plot des paramètres de compsep sauvé dans {fname}")
+
+
 def plot_compsep_stats(manager: DataManager, config: Config):
     if config.map_sim_pars.n_sim == 0 or config.map_sim_pars.n_sim is None:
         logger.info("No sky simulations, skipping component separation statistics plotter.")
@@ -415,6 +471,13 @@ def plot_compsep_stats(manager: DataManager, config: Config):
     plt.tight_layout()
     plt.savefig(plot_dir / Path("statistics_compsep.png"), dpi=150, bbox_inches="tight")
     plt.close()
+
+    # Triangle plot : mêmes données que les histogrammes (simus filtrées,
+    # angles en alpha_hat - alpha_true [deg])
+    triangle_data = compsep_results_params.copy()
+    triangle_data[:, angle_col_idx] = angle_errors
+    is_angle_col = [str(n).startswith("angle") for n in params_names]
+    plot_compsep_triangle(manager, config, triangle_data, params_names, is_angle_col)
 
     #Plot compsep corner plot using Hessienne of HMC according to config file
     if config.parametric_sep_pars.megabuster_options.use_hessienne:

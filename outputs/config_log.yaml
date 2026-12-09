@@ -164,7 +164,7 @@ plot_pars:
   lmin_plot: 30
   lmax_plot: 512
 map_sim_pars:
-  n_sim: 33
+  n_sim: 100
   sky_model:
   - d0
   - s0
@@ -283,3 +283,4 @@ cl2r_pars:
   lmax_cosmo_analysis: 450
 noise_cov_pars:
   save_preprocessed_noise_maps: true
+  degraded_nside: 64

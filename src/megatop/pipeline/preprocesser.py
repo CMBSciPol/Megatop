@@ -49,13 +49,13 @@ def preprocess_map(
     else:
         print("mask_output :", mask_output)
         if config.pre_proc_pars.common_beam_correction != 0.0:
-            if mask_output:
-                experiments = set(m.exp_tag for m in config.map_sets)
-                binary_mask_alt = {exp: hp.read_map(str(manager.path_to_binary_mask(exp)).replace(".fits", "_thr1e-6.fits")) for exp in experiments}
-                for i_m, map_set in enumerate(config.map_sets):
-                    input_maps[i_m] = apply_binary_mask(
-                        input_maps[i_m], binary_mask=binary_mask_alt[map_set.exp_tag]
-                    )
+        #    if mask_output:
+        #        experiments = set(m.exp_tag for m in config.map_sets)
+        #        binary_mask_alt = {exp: hp.read_map(str(manager.path_to_binary_mask(exp)).replace(".fits", "_thr1e-6.fits")) for exp in experiments}
+        #        for i_m, map_set in enumerate(config.map_sets):
+        #            input_maps[i_m] = apply_binary_mask(
+        #                input_maps[i_m], binary_mask=binary_mask_alt[map_set.exp_tag]
+        #            )
             print('frequency beams:', config.beams)
             freq_maps_convolved = common_beam_and_nside(
                 nside=config.nside,
@@ -70,6 +70,7 @@ def preprocess_map(
 
     if not use_harmonic:
         if mask_output:
+            print("Oui")
             experiments = set(m.exp_tag for m in config.map_sets)
             #binary_mask = {exp: hp.read_map(manager.path_to_binary_mask(exp)) for exp in experiments}
             binary_mask_alt = {exp: hp.read_map(str(manager.path_to_binary_mask(exp)).replace(".fits", "_thr1e-6.fits")) for exp in experiments}

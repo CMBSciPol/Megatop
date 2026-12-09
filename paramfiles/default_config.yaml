@@ -67,7 +67,7 @@ map_sim_pars:
   cmb_seed: 1
   cmb_sim_no_pysm: true
   filter_sims: false
-  n_sim: 33
+  n_sim: 100
   r_input: 0.0
   Birefringence: 0.3
   single_cmb: false
@@ -104,6 +104,7 @@ masks_pars:
 
 noise_cov_pars:
   save_preprocessed_noise_maps: true
+  degraded_nside: 64
 noise_sim_pars:
   include_nhits: true
   n_sim: 100
@@ -128,18 +129,18 @@ noise_sim_pars:
     LiteBIRD:
       default_bands: [40, 50, 61, 77, 94, 118, 145, 182, 217, 280, 334, 402]
       manual_white_noise_levels:
-        40: 37.42    # TODO: fill in real sensitivity (uK.arcmin)
-        50: 33.46   # TODO
-        61: 21.31   # TODO
-        77: 19.14   # TODO
-        94: 28.77   # TODO
-        118: 8.48   # TODO
-        145: 6.39   # TODO
-        182: 10.5   # TODO
-        217: 10.79   # TODO
-        280: 13.8   # TODO
-        334: 21.95   # TODO
-        402: 47.45   # TODO
+        40: 37.42   
+        50: 33.46  
+        61: 21.31  
+        77: 19.14  
+        94: 28.77  
+        118: 8.48  
+        145: 6.39  
+        182: 10.5  
+        217: 10.79  
+        280: 13.8  
+        334: 21.95 
+        402: 47.45 
       noise_option: white_noise
 
 output_dirs:
