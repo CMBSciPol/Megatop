@@ -74,6 +74,14 @@ def test_map_set_requires_beam_or_file():
     with pytest.raises(ValidationError, match="beam_file"):
         map_set()
     assert map_set(beam_file="b.npz").beam is None
+    with pytest.raises(ValidationError, match="beams directory"):
+        map_set(beam_file="/abs/path/b.npz")
+
+
+def test_beam_filenames_in_beams_dir(tmp_path):
+    cfg = make_config(tmp_path, [map_set(beam=30.0), map_set(beam_file="b.npz")])
+    manager = DataManager(cfg)
+    assert manager.get_beam_filenames() == [None, manager.path_to_beams / "b.npz"]
 
 
 def test_get_bls_file_overrides_fwhm(tmp_path):

@@ -288,10 +288,7 @@ class DataManager:
         return name_list
 
     def get_beam_filenames(self) -> list[Path | None]:
-        """Get the list of beam files, ``None`` for map sets using a Gaussian FWHM.
-
-        Relative paths are resolved against ``path_to_beams``.
-        """
+        """Get the list of beam files in ``path_to_beams``, ``None`` for map sets using a Gaussian FWHM."""
         return [
             None if map_set.beam_file is None else self.path_to_beams / map_set.beam_file
             for map_set in self._config.map_sets

@@ -188,9 +188,9 @@ class MapSetConfig(StrictModel):
     exp_tag: str
     beam: float | None = None
     """Gaussian beam FWHM in arcminutes. Used only if ``beam_file`` is not set."""
-    beam_file: Path | None = None
-    """Beam transfer function file (``.npz``, or text with columns ``ell b_T [b_P]``).
-    Relative paths are resolved against ``data_dirs.root / data_dirs.beams``."""
+    beam_file: str | None = None
+    """Name of the beam transfer function file (``.npz``, or text with columns
+    ``ell b_T [b_P]``), located in ``data_dirs.root / data_dirs.beams``."""
     beam_file_key: str = "B_l"
     """Array to read from an ``.npz`` ``beam_file``."""
     file_prefix: str = ""
@@ -225,6 +225,9 @@ class MapSetConfig(StrictModel):
     def require_beam_or_beam_file(self):
         if self.beam is None and self.beam_file is None:
             msg = "Need to give either a beam FWHM (beam) or a beam_file for MapSetConfig."
+            raise ValueError(msg)
+        if self.beam_file is not None and Path(self.beam_file).name != self.beam_file:
+            msg = f"beam_file must be a file name in the beams directory, got '{self.beam_file}'."
             raise ValueError(msg)
         return self
 
