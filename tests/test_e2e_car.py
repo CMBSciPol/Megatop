@@ -4,7 +4,7 @@ Runs the full chain (mask -> binner -> mock_noise -> noise_preproc -> noisecov -
 mock_signal -> preproc -> compsep -> map2cl -> noisespectra -> cl2r) on a small CAR
 geometry, entirely offline:
 
-* foregrounds use a `pysm3.Sky` stub (no network), as in `tests/utils/test_mock.py`;
+* foregrounds use the `fake_pysm_sky` stub from `tests/conftest.py` (no network);
 * hit counts come from the bundled SO nominal SAT hitmap fixture
   (`SO_NOMINAL_HITMAP_PATH` override), so no network download happens. The CAR patch
   is placed inside the SO survey footprint so the reprojected mask is non-empty.
@@ -15,8 +15,8 @@ geometry and that the MCMC yields a finite ``r`` posterior.
 
 from pathlib import Path
 
-import healpy as hp
 import numpy as np
+import pytest
 import yaml
 from pixell import enmap, utils
 
@@ -26,32 +26,17 @@ from megatop.pipeline import (
     cl2r_estimater,
     map_to_cler,
     mask_handler,
-    mocker,
     noise_preprocesser,
     noise_spectra_estimater,
     parametric_separater,
     pixel_noisecov_estimater,
     preprocesser,
 )
-from megatop.utils import mask, mock
+from megatop.pipeline import mocker as mocker_step
+from megatop.utils import mask
 
 RNG = np.random.default_rng(0)
 SO_HITMAP_FIXTURE = Path(__file__).parent / "data" / "norm_nHits_SA_35FOV_ns0064.fits"
-
-
-class _FakeEmission:
-    def __init__(self, arr):
-        self.value = arr
-
-
-class _FakeSky:
-    """Offline stand-in for `pysm3.Sky` (returns random HEALPix emission)."""
-
-    def __init__(self, nside, preset_strings=None, output_unit=None):
-        self.nside = nside
-
-    def get_emission(self, freq, weights=None):
-        return _FakeEmission(RNG.random((3, hp.nside2npix(self.nside))))
 
 
 def _make_car_config(tmp_path):
@@ -83,10 +68,10 @@ def _make_car_config(tmp_path):
     return Config.load_yaml(cfg_file), shape
 
 
-def test_car_pipeline_end_to_end(tmp_path, monkeypatch):
-    monkeypatch.setattr(mock, "Sky", _FakeSky)
+@pytest.mark.usefixtures("fake_pysm_sky")
+def test_car_pipeline_end_to_end(tmp_path, mocker):
     # Offline SO nominal hitmap (read at call time inside mask.get_nhits).
-    monkeypatch.setattr(mask, "SO_NOMINAL_HITMAP_PATH", str(SO_HITMAP_FIXTURE))
+    mocker.patch.object(mask, "SO_NOMINAL_HITMAP_PATH", str(SO_HITMAP_FIXTURE))
 
     config, shape = _make_car_config(tmp_path)
     ny, nx = shape[-2:]
@@ -105,7 +90,7 @@ def test_car_pipeline_end_to_end(tmp_path, monkeypatch):
     assert np.any(analysis_mask > 0)
 
     # ── Noise branch ──────────────────────────────────────────────────────────
-    mocker.process_noise(config, manager, None)
+    mocker_step.process_noise(config, manager, None)
     noise_preprocesser.noise_preprocess_realisation(config, manager, 0)
     pixel_noisecov_estimater.aggregate_noise_cov(manager, config)
 
@@ -113,7 +98,7 @@ def test_car_pipeline_end_to_end(tmp_path, monkeypatch):
     assert noisecov.shape == (len(config.frequencies), 3, ny, nx)
 
     # ── Signal branch ─────────────────────────────────────────────────────────
-    mocker.process_signal(config, manager, None)
+    mocker_step.process_signal(config, manager, None)
     preprocesser.preproc_and_save(config, manager, id_sim=0)
 
     preproc_maps = np.load(manager.get_path_to_preprocessed_maps(0))

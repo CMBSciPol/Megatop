@@ -1,27 +1,17 @@
 import healpy as hp
 import numpy as np
 import pymaster as nmt
-from pixell import enmap, utils
+from pixell import enmap
 
-from megatop.landscapes import CARLandscape
 from megatop.utils import mask, spectra
 
 NSIDE = 8
 RNG = np.random.default_rng(0)
 
 
-def _car_landscape():
-    shape, wcs = enmap.geometry(
-        pos=[[-5 * utils.degree, -5 * utils.degree], [5 * utils.degree, 5 * utils.degree]],
-        res=0.5 * utils.degree,
-        proj="car",
-    )
-    return CARLandscape(shape, wcs), shape, wcs
-
-
-def test_get_common_beam_wpix_car_is_gaussian_only():
+def test_get_common_beam_wpix_car_is_gaussian_only(car_landscape):
     lmax = 64
-    landscape, _, _ = _car_landscape()
+    landscape = car_landscape
     car = spectra.get_common_beam_wpix(30.0, landscape, lmax)
     # CAR drops the HEALPix pixel window; the beam is the Gaussian common beam (E pol).
     expected = hp.gauss_beam(np.radians(30.0 / 60.0), lmax=lmax, pol=True)[:, 1]
@@ -29,8 +19,10 @@ def test_get_common_beam_wpix_car_is_gaussian_only():
     assert np.allclose(car, expected)
 
 
-def test_compute_auto_cross_cl_car_fields():
-    landscape, shape, wcs = _car_landscape()
+def test_compute_auto_cross_cl_car_fields(car_landscape):
+    landscape = car_landscape
+    shape = landscape.shape
+    wcs = landscape.wcs
     lmax = 2 * NSIDE
     # Apodized analysis mask + binary mask on the CAR patch.
     binary = enmap.zeros(shape, wcs) + 1.0
