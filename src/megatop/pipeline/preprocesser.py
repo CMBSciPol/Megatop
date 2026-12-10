@@ -29,7 +29,7 @@ def homemade_unbin_cell(binned_cell, nmt_bins):
 def preprocess_map(
     manager: DataManager, config: Config, id_sim: int | None = None, mask_output=True
 ):
-    input_maps = read_input_maps(manager.get_maps_filenames(id_sim))
+    input_maps = read_input_maps(manager.get_maps_filenames(id_sim), config.landscape)
 
     for i, map_set in enumerate(config.map_sets):
         if map_set.external_sky_map is not None and map_set.external_sky_map.correction != 1.0:
@@ -48,7 +48,8 @@ def preprocess_map(
         np.asarray(config.pre_proc_pars.common_beam_correction) == np.asarray(config.beams)
     )
 
-    if beams_match and not use_harmonic:
+    # CAR always goes through common_beam_and_nside: that is where its pixel window is removed.
+    if beams_match and not use_harmonic and not config.is_car:
         logger.info("Common beam correction is the same as the input beam, no need to apply it.")
         freq_maps_convolved = np.array(input_maps, dtype="float64")
     else:
@@ -63,12 +64,12 @@ def preprocess_map(
 
     if not use_harmonic:
         if mask_output:
-            binary_mask = hp.read_map(manager.path_to_binary_mask)
+            binary_mask = config.landscape.read_map(manager.path_to_binary_mask)
             freq_maps_convolved = apply_binary_mask(freq_maps_convolved, binary_mask=binary_mask)
         return freq_maps_convolved
 
     logger.info("Using harmonic pipeline for component separation. Pre-processing will output alms")
-    analysis_mask = hp.read_map(manager.path_to_analysis_mask)
+    analysis_mask = config.landscape.read_map(manager.path_to_analysis_mask)
 
     freq_alms_convolved = alm_common_beam(
         common_beam=config.pre_proc_pars.common_beam_correction,

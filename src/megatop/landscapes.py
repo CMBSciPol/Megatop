@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Generic, TypeVar
 
 import healpy as hp
 import numpy as np
-from pixell import enmap, reproject
+from pixell import enmap, reproject, wcsutils
 
 import megatop.utils.harmonic as hu
 
@@ -59,6 +59,8 @@ class AbstractLandscape(ABC, Generic[MapT]):
     """
 
     is_car: bool
+    wcs: WCS | None
+    """World coordinate system ([`WCS`][astropy.wcs.WCS]), or `None` for HEALPix."""
 
     @property
     @abstractmethod
@@ -141,6 +143,25 @@ class AbstractLandscape(ABC, Generic[MapT]):
             _rotator(rot).rotate_alm(alm, inplace=True)
         return self._alm2map(alm, spin=spin_arg, lmax=lmax)
 
+    def flatten_pix(self, m: npt.ArrayLike) -> np.ndarray:
+        """Collapse the trailing pixel axes of `m` to a single 1-D axis.
+
+        A no-op for HEALPix (already 1-D); for CAR it ravels the `(ny, nx)` pixel axes
+        to `(npix,)`. Inverse of [`unflatten_pix`][..AbstractLandscape.unflatten_pix].
+        Lets per-pixel algebra (e.g. component separation) use a single pixel index `p`
+        regardless of geometry. Returns a bare `ndarray` (any CAR `wcs` is dropped).
+        """
+        m = np.asarray(m)
+        return m.reshape(*m.shape[: -len(self.pixel_shape)], -1)
+
+    def unflatten_pix(self, m: npt.ArrayLike) -> np.ndarray:
+        """Restore the native pixel axes from a single trailing axis.
+
+        Inverse of [`flatten_pix`][..AbstractLandscape.flatten_pix]; a no-op for HEALPix.
+        """
+        m = np.asarray(m)
+        return m.reshape(*m.shape[:-1], *self.pixel_shape)
+
     @abstractmethod
     def stack(self, maps: Sequence[MapT]) -> MapT:
         """Stack a list of maps along a new leading axis, preserving geometry."""
@@ -164,6 +185,7 @@ class HealpixLandscape(AbstractLandscape[np.ndarray]):
     """
 
     is_car = False
+    wcs = None
 
     def __init__(self, nside: int) -> None:
         self.nside = nside
@@ -284,9 +306,21 @@ class CARLandscape(AbstractLandscape[enmap.ndmap]):
         return enmap.zeros((*pre_shape, *self.shape[-2:]), wcs=self.wcs, dtype=dtype)
 
     def read_map(self, path: PathLike, *, field: int | Sequence[int] | None = None) -> enmap.ndmap:
-        """Read a CAR map via `pixell` (`field` is ignored)."""
+        """Read a CAR map via `pixell` (`field` is ignored).
+
+        Raises:
+            ValueError: if the map's pixel geometry (shape and `wcs`) differs from this
+                landscape's, which would otherwise silently misalign it with the run.
+        """
         del field
-        return enmap.read_map(str(path))
+        m = enmap.read_map(str(path))
+        if m.shape[-2:] != self.pixel_shape or not wcsutils.equal(m.wcs, self.wcs, tol=1e-10):
+            msg = (
+                f"{path}: CAR geometry {m.shape[-2:]}, {m.wcs} does not match the configured "
+                f"geometry {self.pixel_shape}, {self.wcs}"
+            )
+            raise ValueError(msg)
+        return m
 
     def write_map(self, path: PathLike, m: enmap.ndmap, *, dtype: npt.DTypeLike = None) -> None:
         """Write a CAR map via `pixell`, casting to `dtype` if given."""
