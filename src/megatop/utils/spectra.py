@@ -1,18 +1,14 @@
-import os
 from typing import Literal
 
 import camb
-import healpy as hp
 import numpy as np
 import pymaster as nmt
 from numpy.typing import NDArray
 
+import megatop.utils.harmonic as hu
 from megatop.config import CAMBCosmoPars
 from megatop.landscapes import AbstractLandscape
 from megatop.utils import logger
-
-HEALPY_DATA_PATH = os.getenv("HEALPY_LOCAL_DATA", None)
-
 
 CAMBSpectraKey = Literal[
     "total",
@@ -144,16 +140,9 @@ def compute_auto_cross_cl_from_maps_dict(
     return cl_dict
 
 
-def get_common_beam_wpix(common_beam_fwhm_arcmin: float, landscape: AbstractLandscape, lmax: int):
-    Bl_gauss_common = hp.gauss_beam(np.radians(common_beam_fwhm_arcmin / 60.0), lmax=lmax, pol=True)
-    if landscape.is_car:
-        # CAR pixel window is anisotropic and removed in map space during
-        # preprocessing; the NaMaster beam is the Gaussian common beam only.
-        return Bl_gauss_common[:, 1]
-    wpix_out = hp.pixwin(
-        landscape.working_nside(lmax), pol=True, lmax=lmax, datapath=HEALPY_DATA_PATH
-    )  # Pixel window function of output maps
-    return Bl_gauss_common[:, 1] * wpix_out[1]  # TODO only polarisation one ?
+def gauss_beam_pol(fwhm_arcmin: float, lmax: int):
+    """Polarization (E-mode) Gaussian beam window function, shape `(lmax + 1,)`."""
+    return hu.gauss_beam(fwhm_arcmin, lmax, pol=True)[:, 1]
 
 
 def initialize_nmt_workspace(

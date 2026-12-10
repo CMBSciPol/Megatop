@@ -10,7 +10,7 @@ from megatop.utils.binning import load_nmt_binning
 from megatop.utils.mpi import get_world
 from megatop.utils.spectra import (
     compute_auto_cross_cl_from_maps_dict,
-    get_common_beam_wpix,
+    gauss_beam_pol,
     initialize_nmt_workspace,
     limit_namaster_output,
 )
@@ -28,9 +28,8 @@ def spectra_estimation(manager: DataManager, config: Config, id_sim: int):
 
     # Generating effective beam
     # TODO: If input maps are used instead of preprocessed ones, the effective beam after compsep must be computed.
-    effective_beam_CMB = get_common_beam_wpix(
-        config.pre_proc_pars.common_beam_correction, config.landscape, config.lmax
-    )
+    # Preprocessed maps carry the common beam and no pixel window.
+    effective_beam_CMB = gauss_beam_pol(config.pre_proc_pars.common_beam_correction, config.lmax)
     # effective_beam_CMB = np.ones_like(effective_beam_CMB)  # No beam for now
     # TODO: deconvolve the beam by hand, namaster implementation is not well tested / supported, although no clear sign of issues for now...
 

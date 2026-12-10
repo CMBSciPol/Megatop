@@ -10,7 +10,7 @@ from megatop.utils.binning import load_nmt_binning
 from megatop.utils.mpi import MPISUM, get_world
 from megatop.utils.spectra import (
     compute_auto_cross_cl_from_maps_dict,
-    get_common_beam_wpix,
+    gauss_beam_pol,
     initialize_nmt_workspace,
     limit_namaster_output,
 )
@@ -22,9 +22,8 @@ def init_workspace(config: Config, manager: DataManager):
     nmt_bins = load_nmt_binning(manager)
 
     # Getting effective beam TODO: add case for input maps (no preproc)
-    effective_beam_CMB = get_common_beam_wpix(
-        config.pre_proc_pars.common_beam_correction, config.landscape, config.lmax
-    )
+    # Preprocessed maps carry the common beam and no pixel window.
+    effective_beam_CMB = gauss_beam_pol(config.pre_proc_pars.common_beam_correction, config.lmax)
     logger.warning(
         "We are only using the CMB effective beam in the noise spectra estimation\nIf you want to use the effective beam for the other components, please update the code"
     )

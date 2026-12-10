@@ -1,4 +1,3 @@
-import healpy as hp
 import numpy as np
 import pymaster as nmt
 from pixell import enmap
@@ -7,16 +6,6 @@ from megatop.utils import mask, spectra
 
 NSIDE = 8
 RNG = np.random.default_rng(0)
-
-
-def test_get_common_beam_wpix_car_is_gaussian_only(car_landscape):
-    lmax = 64
-    landscape = car_landscape
-    car = spectra.get_common_beam_wpix(30.0, landscape, lmax)
-    # CAR drops the HEALPix pixel window; the beam is the Gaussian common beam (E pol).
-    expected = hp.gauss_beam(np.radians(30.0 / 60.0), lmax=lmax, pol=True)[:, 1]
-    assert car.shape == (lmax + 1,)
-    assert np.allclose(car, expected)
 
 
 def test_compute_auto_cross_cl_car_fields(car_landscape):
@@ -32,7 +21,7 @@ def test_compute_auto_cross_cl_car_fields(car_landscape):
         "CMB": enmap.enmap(RNG.standard_normal((2, *shape[-2:])), wcs),
         "Dust": enmap.enmap(RNG.standard_normal((2, *shape[-2:])), wcs),
     }
-    beam = spectra.get_common_beam_wpix(30.0, landscape, lmax)
+    beam = spectra.gauss_beam_pol(30.0, lmax)
     nmt_bins = nmt.NmtBin.from_lmax_linear(lmax, 4)
     workspace = spectra.initialize_nmt_workspace(
         nmt_bins=nmt_bins,
