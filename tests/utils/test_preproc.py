@@ -68,6 +68,22 @@ def test_common_beam_car_removes_pixel_window(car_landscape):
     assert np.allclose(out[0], expected)
 
 
+def test_common_beam_healpix_removes_pixel_window():
+    # HEALPix inputs carry their nside pixel window; preprocessing must divide it out.
+    lmax = 2 * NSIDE
+    alms = hp.synalm(np.ones((4, lmax + 1)), lmax=lmax, new=True)
+    wpix = hp.pixwin(NSIDE, pol=True, lmax=lmax)
+    windowed = alms.copy()
+    hp.almxfl(windowed[0], wpix[0], inplace=True)
+    for k in (1, 2):
+        hp.almxfl(windowed[k], wpix[1], inplace=True)
+    m = hp.alm2map(windowed, NSIDE, lmax=lmax)
+    out = preproc.common_beam_and_nside(NSIDE, 30.0, [30.0], [m], lmax)
+    expected = hp.alm2map(alms, NSIDE, lmax=lmax)
+    # map2alm on HEALPix is not exact (~2e-4 here); leaving the window in gives ~0.1.
+    assert np.allclose(out[0], expected, atol=1e-2 * np.abs(expected).max())
+
+
 def test_read_map_car_rejects_other_geometry(tmp_path, car_landscape):
     landscape = car_landscape
     shape = landscape.shape

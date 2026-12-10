@@ -35,8 +35,9 @@ def common_beam_and_nside(
     window is removed with `enmap.apply_window(pow=-1)` *before* any masking: it is
     FFT-based on the periodic patch, so it exactly undoes the mocker's
     `apply_window(pow=1)` only on the full map (on a masked map the sharp mask edge
-    rings into the analysis region). CAR outputs therefore carry no pixel window, while
-    HEALPix outputs carry the `nside` one.
+    rings into the analysis region). HEALPix maps have their (isotropic) input pixel
+    window divided out in harmonic space. Outputs of both geometries carry no pixel
+    window, so their effective beam is the Gaussian common beam alone.
     """
     # TODO: remove DEBUGtruncatealms and DEBUGlm_range after testing
     is_car = isinstance(freq_maps[0], enmap.ndmap)
@@ -47,7 +48,6 @@ def common_beam_and_nside(
         if any(n < nside for n in nside_input_maps):
             raise ValueError("Some input maps have smaller nside than target. Check your yaml.")
         logger.info(f"Common beam correction -> {common_beam} arcmin and NSIDE -> {nside}")
-        wpix_out = hp.pixwin(nside, pol=True, lmax=lmax)  # Pixel window function of output maps
 
     freq_maps_out = []
     freq_alms_out = []
@@ -68,8 +68,8 @@ def common_beam_and_nside(
                 nside_input_maps[i_beam], pol=True, lmax=lmax, datapath=HEALPY_DATA_PATH
             )
             wpix_in[1][0:2] = 1.0  # in order not to divide by 0
-            sm_corr_T = sm_corr_T * wpix_out[0] / wpix_in[0]
-            sm_corr_P = sm_corr_P * wpix_out[1] / wpix_in[1]
+            sm_corr_T = sm_corr_T / wpix_in[0]
+            sm_corr_P = sm_corr_P / wpix_in[1]
 
         alms_in = hu.map2alm(m, spin=[0, 2], lmax=lmax)
         hu.almxfl(alms_in[0], sm_corr_T, inplace=True)
