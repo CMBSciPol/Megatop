@@ -26,10 +26,16 @@ This will allow you to test the pipeline and see the main steps. **This is howev
 
 ### Option A — Snakemake (recommended)
 
-Snakemake is an optional dependency, installed via `pip install megatop[snake]`. It handles step ordering, parallelism, and skips steps whose outputs already exist.
+Snakemake is an optional dependency, installed via `pip install megatop[snake]`. It handles step ordering and parallelism (one job per simulation and step), and skips steps whose outputs are up to date. Editing the config reruns the pipeline (only the plots if just `plot_pars` changed); increasing `n_sim` only runs the new realisations. Each job writes its log to `<output root>/logs/`.
 
 ```bash
 snakemake --cores 4 --configfile paramfiles/default_config.yaml
+```
+
+To also produce the plots, request the `plots` target:
+
+```bash
+snakemake plots --cores 4 --configfile paramfiles/default_config.yaml
 ```
 
 To preview which steps will run without executing them:
