@@ -29,138 +29,67 @@ def common_beam_and_nside(
     DEBUGtruncatealms: bool = False,
     DEBUGlm_range: tuple[int, int] | None = None,
 ):
-    # TODO: remove DEBUGtruncatealms and DEBUGlm_range after testing
-    if isinstance(freq_maps[0], enmap.ndmap):
-        # CAR: input and output share the same geometry. The (anisotropic) CAR pixel
-        # window is deconvolved in map space on the full, unmasked patch; then the
-        # Gaussian common-beam ratio is applied in harmonic space and the map is
-        # re-synthesised on the input CAR grid. Outputs carry no pixel window.
-        return _common_beam_car(
-            common_beam,
-            frequency_beams,
-            freq_maps,
-            lmax,
-            output_alms=output_alms,
-            DEBUGtruncatealms=DEBUGtruncatealms,
-            DEBUGlm_range=DEBUGlm_range,
-        )
+    """Convolve maps to a common beam and HEALPix `nside`.
 
-    nside_input_maps = [hp.npix2nside(m.shape[-1]) for m in freq_maps]
-    if any(n < nside for n in nside_input_maps):
-        raise ValueError("Some input maps have smaller nside than target. Check your yaml.")
+    CAR maps keep their input geometry (`nside` is ignored). Their anisotropic pixel
+    window is removed with `enmap.apply_window(pow=-1)` *before* any masking: it is
+    FFT-based on the periodic patch, so it exactly undoes the mocker's
+    `apply_window(pow=1)` only on the full map (on a masked map the sharp mask edge
+    rings into the analysis region). CAR outputs therefore carry no pixel window, while
+    HEALPix outputs carry the `nside` one.
+    """
+    # TODO: remove DEBUGtruncatealms and DEBUGlm_range after testing
+    is_car = isinstance(freq_maps[0], enmap.ndmap)
+    if is_car:
+        logger.info(f"Common beam correction -> {common_beam} arcmin (CAR, same geometry)")
+    else:
+        nside_input_maps = [hp.npix2nside(m.shape[-1]) for m in freq_maps]
+        if any(n < nside for n in nside_input_maps):
+            raise ValueError("Some input maps have smaller nside than target. Check your yaml.")
+        logger.info(f"Common beam correction -> {common_beam} arcmin and NSIDE -> {nside}")
+        wpix_out = hp.pixwin(nside, pol=True, lmax=lmax)  # Pixel window function of output maps
 
     freq_maps_out = []
     freq_alms_out = []
-    logger.info(f"Common beam correction -> {common_beam} arcmin and NSIDE -> {nside}")
-
-    wpix_out = hp.pixwin(
-        nside,
-        pol=True,
-        lmax=lmax,
-    )  # Pixel window function of output maps
-    Bl_gauss_common = hp.gauss_beam(
-        np.radians(common_beam / 60.0),
-        lmax=lmax,
-        pol=True,
-    )
+    Bl_gauss_common = hp.gauss_beam(np.radians(common_beam / 60.0), lmax=lmax, pol=True)
 
     for i_beam, beam in enumerate(frequency_beams):
-        # Input window function. WARNING: Must be done in the loop, as input map don't necessarily have the same nside (e.g. MSS2)
         logger.info(f"Input beam FWHM {beam} arcmin -> {common_beam} arcmin")
-        wpix_in = hp.pixwin(
-            nside_input_maps[i_beam],
-            pol=True,
-            lmax=lmax,
-            datapath=HEALPY_DATA_PATH,
-        )  # Pixel window function of input maps
-        wpix_in[1][0:2] = 1.0  # in order not to divide by 0
-
-        # beam corrections
         Bl_gauss_fwhm = hp.gauss_beam(np.radians(beam / 60), lmax=lmax, pol=True)
-
         bl_correction = Bl_gauss_common / Bl_gauss_fwhm
+        sm_corr_T, sm_corr_P = bl_correction[:, 0], bl_correction[:, 1]
 
-        sm_corr_T = bl_correction[:, 0] * wpix_out[0] / wpix_in[0]
-        sm_corr_P = bl_correction[:, 1] * wpix_out[1] / wpix_in[1]
+        m = freq_maps[i_beam]
+        if is_car:
+            m = enmap.apply_window(m, pow=-1)
+        else:
+            # Input window must be computed per map: input nsides may differ (e.g. MSS2)
+            wpix_in = hp.pixwin(
+                nside_input_maps[i_beam], pol=True, lmax=lmax, datapath=HEALPY_DATA_PATH
+            )
+            wpix_in[1][0:2] = 1.0  # in order not to divide by 0
+            sm_corr_T = sm_corr_T * wpix_out[0] / wpix_in[0]
+            sm_corr_P = sm_corr_P * wpix_out[1] / wpix_in[1]
 
-        # map-->alm
-        alms_in = hu.map2alm(freq_maps[i_beam], spin=[0, 2], lmax=lmax)
-
-        # change beam and wpix
+        alms_in = hu.map2alm(m, spin=[0, 2], lmax=lmax)
         hu.almxfl(alms_in[0], sm_corr_T, inplace=True)
         hu.almxfl(alms_in[1:], sm_corr_P, inplace=True)
 
         if DEBUGtruncatealms:
-            logger.warning("WARNING WARNING WARNING WARNING WARNING WARNING")
             logger.warning("DEBUG TRUNCATE ALMS IS ON")
-            logger.warning("WARNING WARNING WARNING WARNING WARNING WARNING")
             if DEBUGlm_range is not None:
-                lmin, lmax = DEBUGlm_range
-
-                alms_in[0] = set_alm_tozero_above_lmax(alms_in[0], lmax)
-                alms_in[1] = set_alm_tozero_above_lmax(alms_in[1], lmax)
-                alms_in[2] = set_alm_tozero_above_lmax(alms_in[2], lmax)
-
-                alms_in[0] = set_alm_tozero_below_lmin(alms_in[0], lmin)
-                alms_in[1] = set_alm_tozero_below_lmin(alms_in[1], lmin)
-                alms_in[2] = set_alm_tozero_below_lmin(alms_in[2], lmin)
+                lmin_dbg, lmax_dbg = DEBUGlm_range
+                for k in range(3):
+                    alms_in[k] = set_alm_tozero_above_lmax(alms_in[k], lmax_dbg)
+                    alms_in[k] = set_alm_tozero_below_lmin(alms_in[k], lmin_dbg)
 
         if output_alms:
             freq_alms_out.append(alms_in)
 
-        # alm-->map
-        out_map = hu.alm2map(alms_in, spin=[0, 2], nside=nside, lmax=lmax)
-
-        freq_maps_out.append(out_map)
-    if output_alms:
-        return np.array(freq_maps_out), np.array(freq_alms_out)
-
-    return np.array(freq_maps_out)
-
-
-def _common_beam_car(
-    common_beam: float,
-    frequency_beams: list[float],
-    freq_maps: list[npt.ArrayLike],
-    lmax: int,
-    *,
-    output_alms: bool = False,
-    DEBUGtruncatealms: bool = False,
-    DEBUGlm_range: tuple[int, int] | None = None,
-):
-    """CAR common-beam correction and pixel-window deconvolution.
-
-    The pixel window is removed with `enmap.apply_window(pow=-1)` *before* any masking:
-    it is FFT-based on the periodic patch, so it exactly undoes the mocker's
-    `apply_window(pow=1)` only on the full map (on a masked map the sharp mask edge
-    rings into the analysis region). See [`common_beam_and_nside`][..].
-    """
-    logger.info(f"Common beam correction -> {common_beam} arcmin (CAR, same geometry)")
-    Bl_gauss_common = hu.gauss_beam(common_beam, lmax, pol=True)
-
-    freq_maps_out = []
-    freq_alms_out = []
-    for i_beam, beam in enumerate(frequency_beams):
-        logger.info(f"Input beam FWHM {beam} arcmin -> {common_beam} arcmin")
-        Bl_gauss_fwhm = hu.gauss_beam(beam, lmax, pol=True)
-        bl_correction = Bl_gauss_common / Bl_gauss_fwhm
-
-        m = enmap.apply_window(freq_maps[i_beam], pow=-1)
-        alms_in = hu.map2alm(m, spin=[0, 2], lmax=lmax)
-        hu.almxfl(alms_in[0], bl_correction[:, 0], inplace=True)
-        hu.almxfl(alms_in[1:], bl_correction[:, 1], inplace=True)
-
-        if DEBUGtruncatealms and DEBUGlm_range is not None:
-            logger.warning("DEBUG TRUNCATE ALMS IS ON")
-            lmin_dbg, lmax_dbg = DEBUGlm_range
-            for k in range(3):
-                alms_in[k] = set_alm_tozero_above_lmax(alms_in[k], lmax_dbg)
-                alms_in[k] = set_alm_tozero_below_lmin(alms_in[k], lmin_dbg)
-
-        if output_alms:
-            freq_alms_out.append(alms_in)
-
-        out_map = hu.alm2map(alms_in, spin=[0, 2], shape=m.shape, wcs=m.wcs, lmax=lmax)
+        if is_car:
+            out_map = hu.alm2map(alms_in, spin=[0, 2], shape=m.shape, wcs=m.wcs, lmax=lmax)
+        else:
+            out_map = hu.alm2map(alms_in, spin=[0, 2], nside=nside, lmax=lmax)
         freq_maps_out.append(out_map)
 
     if output_alms:

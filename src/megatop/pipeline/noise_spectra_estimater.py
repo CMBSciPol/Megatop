@@ -147,9 +147,7 @@ def noise_spectra_estimator(
         logger.info("Loading pre-processed noise maps")
         noise_freq_maps_preprocessed = np.load(manager.get_path_to_preprocessed_noise_maps(id_real))
 
-        # Applying component-separation operator. W_maxL carries a flat pixel axis, so
-        # flatten the noise maps' pixel axes to match (no-op for HEALPix; CAR has 2-D
-        # pixel axes), then restore the native geometry for masking + NaMaster.
+        # Applying component-separation operator (W_maxL carries a flat pixel axis)
         noise_QU = config.landscape.flatten_pix(noise_freq_maps_preprocessed[:, 1:])
         noise_map_post_compsep = np.einsum(
             "ifsp,fsp->isp",
