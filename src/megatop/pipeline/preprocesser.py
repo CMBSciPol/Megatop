@@ -22,13 +22,38 @@ def preprocess_map(
 
     use_harmonic = config.parametric_sep_pars.use_harmonic_compsep
 
-    freq_maps_convolved = common_beam_and_nside(
-        nside=config.nside,
-        common_beam=config.pre_proc_pars.common_beam_correction,
-        frequency_beams=config.beams,
-        freq_maps=input_maps,
-        lmax=config.lmax,
-    )
+    # freq_maps_convolved = common_beam_and_nside(
+    #     nside=config.nside,
+    #     common_beam=config.pre_proc_pars.common_beam_correction,
+    #     frequency_beams=config.beams,
+    #     freq_maps=input_maps,
+    #     lmax=config.lmax,
+    # )
+    if config.pre_proc_pars.DEBUG_skip_common_beam_and_nside and not use_harmonic:  # [proposal P3]
+        if any(beam != config.pre_proc_pars.common_beam_correction for beam in config.beams) or any(
+            hp.npix2nside(m.shape[-1]) != config.nside for m in input_maps):
+            msg = "DEBUG_skip_common_beam_and_nside requires beams = common beam and maps at the target nside."
+            raise ValueError(msg)
+        logger.info("Skipping common_beam_and_nside (DEBUG_skip_common_beam_and_nside)")
+        freq_maps_convolved = np.array(input_maps)
+    else:
+        if config.pre_proc_pars.DEBUG_lmax_common_beam is not None:
+            logger.info(
+                f"DEBUG_lmax_common_beam is set to {config.pre_proc_pars.DEBUG_lmax_common_beam}. "
+                "This will override the lmax in the config."
+            )
+            lmax_common_beam = config.pre_proc_pars.DEBUG_lmax_common_beam
+        else:
+            lmax_common_beam = config.lmax
+        logger.info("Running common_beam_and_nside")
+        freq_maps_convolved = common_beam_and_nside(
+            nside=config.nside,
+            common_beam=config.pre_proc_pars.common_beam_correction,
+            frequency_beams=config.beams,
+            freq_maps=input_maps,
+            lmax=lmax_common_beam,
+            DEBUGlm_range=config.pre_proc_pars.DEBUGlm_range,
+        )
     logger.info(f"Pre-processed maps have shape: {freq_maps_convolved.shape}")
 
     if not use_harmonic:

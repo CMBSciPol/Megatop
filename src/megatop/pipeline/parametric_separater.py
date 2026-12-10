@@ -591,18 +591,21 @@ def load_megabuster_operators(manager: DataManager, config: Config):
             )
 
             
+            megabuster_options = config.parametric_sep_pars.get_megabuster_options_as_dict()
+            if megabuster_options['use_preconditioner_common_basis']:
+                indices_freq_not_filtered = manager.get_indices_frequencies_not_filtered()
+                if indices_freq_not_filtered is not None:
+                    common_basis_reference_freq = [f for f in range(n_freq) if f not in indices_freq_not_filtered][0]
+                else:
+                    common_basis_reference_freq = 0
+                logger.info(f"Using frequency {common_basis_reference_freq} as reference for common basis eigenvectors.")
+                add_ = ''
+                if not str(path_eigen_decomp_fname[common_basis_reference_freq]).endswith('.npz'):
+                    add_ = '.npz'
 
-            indices_freq_not_filtered = manager.get_indices_frequencies_not_filtered()
-            if indices_freq_not_filtered is not None:
-                common_basis_reference_freq = [f for f in range(n_freq) if f not in indices_freq_not_filtered][0]
+                common_filtered_eigenvector = np.load(str(path_eigen_decomp_fname[common_basis_reference_freq]) + add_)['eigvecs']
             else:
-                common_basis_reference_freq = 0
-            logger.info(f"Using frequency {common_basis_reference_freq} as reference for common basis eigenvectors.")
-            add_ = ''
-            if not str(path_eigen_decomp_fname[common_basis_reference_freq]).endswith('.npz'):
-                add_ = '.npz'
-
-            common_filtered_eigenvector = np.load(str(path_eigen_decomp_fname[common_basis_reference_freq]) + add_)['eigvecs']
+                common_filtered_eigenvector = None
 
     return noisecov, obsmat_operator_rhs, matrix_central, matrix_precond, common_filtered_eigenvector
 
@@ -643,7 +646,8 @@ def megabuster_comp_sep(
         raise NotImplementedError(msg_passband)
     if config.parametric_sep_pars.include_synchrotron:
         components = ["cmb", "dust", "synchrotron"]  # TODO move default to config
-        first_guess = {"beta_dust": np.array(1.54), "beta_pl": np.array(-3.0)}
+        first_guess = {"beta_dust": np.array(1.5401), "beta_pl": np.array(-3.01)}
+        logger.warning(f"Using first guess {first_guess} for spectral parameters. This is a temporary solution until we implement a better first guess estimation.")
         ordering_pars = ["beta_dust", "beta_pl"]
     else:
         components = ["cmb", "dust"]  # TODO move default to config

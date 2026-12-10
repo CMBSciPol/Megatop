@@ -23,7 +23,6 @@ def common_beam_and_nside(
     freq_maps: list[npt.ArrayLike],
     lmax: int,
     output_alms: bool = False,
-    DEBUGtruncatealms: bool = False,
     DEBUGlm_range: tuple[int, int] | None = None,
 ):
     # TODO: remove DEBUGtruncatealms and DEBUGlm_range after testing
@@ -72,26 +71,27 @@ def common_beam_and_nside(
         hu.almxfl(alms_in[0], sm_corr_T, inplace=True)
         hu.almxfl(alms_in[1:], sm_corr_P, inplace=True)
 
-        if DEBUGtruncatealms:
+        if DEBUGlm_range is not None:
             logger.warning("WARNING WARNING WARNING WARNING WARNING WARNING")
             logger.warning("DEBUG TRUNCATE ALMS IS ON")
             logger.warning("WARNING WARNING WARNING WARNING WARNING WARNING")
-            if DEBUGlm_range is not None:
-                lmin, lmax = DEBUGlm_range
+            lmin, lmax_out = DEBUGlm_range
 
-                alms_in[0] = set_alm_tozero_above_lmax(alms_in[0], lmax)
-                alms_in[1] = set_alm_tozero_above_lmax(alms_in[1], lmax)
-                alms_in[2] = set_alm_tozero_above_lmax(alms_in[2], lmax)
+            alms_in[0] = set_alm_tozero_above_lmax(alms_in[0], lmax_out)
+            alms_in[1] = set_alm_tozero_above_lmax(alms_in[1], lmax_out)
+            alms_in[2] = set_alm_tozero_above_lmax(alms_in[2], lmax_out)
 
-                alms_in[0] = set_alm_tozero_below_lmin(alms_in[0], lmin)
-                alms_in[1] = set_alm_tozero_below_lmin(alms_in[1], lmin)
-                alms_in[2] = set_alm_tozero_below_lmin(alms_in[2], lmin)
+            alms_in[0] = set_alm_tozero_below_lmin(alms_in[0], lmin)
+            alms_in[1] = set_alm_tozero_below_lmin(alms_in[1], lmin)
+            alms_in[2] = set_alm_tozero_below_lmin(alms_in[2], lmin)
+        else:
+            lmax_out = lmax
 
         if output_alms:
             freq_alms_out.append(alms_in)
 
         # alm-->map
-        out_map = hu.alm2map(alms_in, spin=[0, 2], nside=nside, lmax=lmax)
+        out_map = hu.alm2map(alms_in, spin=[0, 2], nside=nside, lmax=lmax_out)
 
         freq_maps_out.append(out_map)
     if output_alms:

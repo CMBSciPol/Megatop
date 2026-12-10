@@ -319,6 +319,9 @@ class PreProcessingConfig(StrictModel):
     DEBUGHARMONIC_preproc_noise_TF_correction_alm: bool = False
     DEBUGHARMONIC_noisepreproc_invTF_to_use: str = "inv_tf_new_reduce_freq"
     DEBUGHARMONIC_preproc_invTFLM_to_use: str = "inv_tf_old_reduce_freq"
+    DEBUG_skip_common_beam_and_nside: bool = False
+    DEBUG_lmax_common_beam: int | None = None
+    DEBUGlm_range: tuple[int, int] | None = None
 
 
 class _MinimizeOptions(StrictModel):
