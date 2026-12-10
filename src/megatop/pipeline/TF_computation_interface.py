@@ -124,16 +124,17 @@ def create_and_run_soopercool_yaml(manager: DataManager, config: Config):
             "pipeline/transfer/compute_pseudo_cells_tf_estimation.py"
         )
         logger.info(
-            "srun -n 100 python "
+            # "srun -n 100 python "
+            "RUNNING: python "
             + str(pseudo_cell_script)
             + " --globals "
             + str(path_soop_config)
             + " --verbose"
         )
-        # subprocess.run(
-        #     ["python", str(pseudo_cell_script), "--globals", path_soop_config, "--verbose"],
-        #     check=False,
-        # )
+        subprocess.run(
+            ["python", str(pseudo_cell_script), "--globals", path_soop_config, "--verbose"],
+            check=False,
+        )
 
     logger.info("Computing Mode Coupling Matrix")
     mode_coupling_matrix_script = soopercool_path / Path("pipeline/get_mode_coupling.py")
@@ -176,7 +177,7 @@ def compute_and_save_reduced_transfer_functions(manager: DataManager, config: Co
         get_tf_alm_correction_fora_all_channels(manager, config, nmt_bins, use_new_reduced_TF=False)
     )
     inv_T_ellem_freq_from_alm = estimate_transfer_alm_level(manager, config)
-
+    # import IPython; IPython.embed()
     # print("TESTTTTTTINNNNNNNNNNGGGGGGG")
     # inv_sqrt_tf_bin_freq, inv_sqrt_tf_freq, inv_sqrt_tf_lm_freq = get_effectiv_inv_tf_least_square(manager, config, nmt_bins)
     # inv_sqrt_tf_lm_freq = np.load('/shared_home/jost/code/notebooks/test_sims_filtering/save_inv_T_ellem_freq.npy')
@@ -220,7 +221,7 @@ def reconstruct_transfer_function_from_reduced(manager: DataManager, config: Con
         logger.info(f"Loading transfer function from {tf_path}")
         transfer = np.load(tf_path, allow_pickle=True)["full_tf"]
         inv_tf_old_reduce = get_reduced_TF(transfer)
-
+        # import IPython; IPython.embed()
         inv_tf_new_reduce = np.abs(
             rebuilt_from_reduced_conj(reduced_TF_from_preproc["inv_sqrt_tf_bin_freq"][f]).T
         )

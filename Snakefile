@@ -26,6 +26,60 @@ N_NOISE = mt.noise_sim_pars.n_sim
 MAP_SETS = [ms.name for ms in mt.map_sets]
 N_TFsims = mt.map_sim_pars.TF_n_sim if mt.map_sim_pars.generate_sims_for_TF else 0
 
+RESOURCES = {
+    "light": {
+        "compsep": {"threads": 1, "mem_mb": 1000, "shell": "megatop-compsep-run --config {params.config} --sim {params.sim} > {log} 2>&1"},
+        "noisespectra": {"threads": 1, "mem_mb": 1000, "shell": "megatop-noisespectra-run --config {params.config} --sim {params.sim} > {log} 2>&1"},
+    },
+    "heavy": {
+        "compsep": {"threads": 32, "mem_mb": 145000,
+                    "shell":
+            """
+            srun --exclusive \
+                --nodes=1 \
+                --ntasks=1 \
+                --cpus-per-task={threads} \
+                --mem=150G \
+                bash -c '
+                    export JAX_PLATFORMS=cpu
+                    export OMP_NUM_THREADS=1
+                    export OPENBLAS_NUM_THREADS=1
+                    export MKL_NUM_THREADS=1
+                    export TF_NUM_INTRAOP_THREADS=1
+                    export TF_NUM_INTEROP_THREADS=1
+
+                    exec megatop-compsep-run \
+                        --config {params.config} \
+                        --sim {params.sim}
+                ' > {log} 2>&1
+            """},
+        "noisespectra": {"threads": 32, "mem_mb": 150000,
+                            "shell":
+            """
+            srun --exclusive \
+                --nodes=1 \
+                --ntasks=1 \
+                --cpus-per-task={threads} \
+                --mem=150G \
+                bash -c '
+                    export JAX_PLATFORMS=cpu
+                    export OMP_NUM_THREADS=1
+                    export OPENBLAS_NUM_THREADS=1
+                    export MKL_NUM_THREADS=1
+                    export TF_NUM_INTRAOP_THREADS=1
+                    export TF_NUM_INTEROP_THREADS=1
+
+                    exec megatop-noisespectra-run \
+                        --config {params.config} \
+                        --sim {params.sim}
+
+                ' > {log} 2>&1
+            """},
+    },
+}
+
+RUN_MODE = config.get("run_mode", "light")
+R = RESOURCES[RUN_MODE]
 
 # ── Helper ────────────────────────────────────────────────────────────────────
 def S(*path_lists):
@@ -205,29 +259,11 @@ for _i in range(N_SKY):
         params:
             config=MEGATOP_CONFIG,
             sim=_i,
-        threads: 32
+        threads: R["compsep"]["threads"]
         resources:
-            mem_mb= 145000
+            mem_mb= R["compsep"]["mem_mb"]
         shell:
-            """
-            srun --exclusive \
-                --nodes=1 \
-                --ntasks=1 \
-                --cpus-per-task={threads} \
-                --mem=150G \
-                bash -c '
-                    export JAX_PLATFORMS=cpu
-                    export OMP_NUM_THREADS=1
-                    export OPENBLAS_NUM_THREADS=1
-                    export MKL_NUM_THREADS=1
-                    export TF_NUM_INTRAOP_THREADS=1
-                    export TF_NUM_INTEROP_THREADS=1
-
-                    exec megatop-compsep-run \
-                        --config {params.config} \
-                        --sim {params.sim}
-                ' > {log} 2>&1
-            """
+            R["compsep"]["shell"]
 
     rule:
         name: f"map2cl_{_i:04d}"
@@ -254,30 +290,11 @@ for _i in range(N_SKY):
         params:
             config=MEGATOP_CONFIG,
             sim=_i,
-        threads: 32
+        threads: R["noisespectra"]["threads"]
         resources:
-            mem_mb= 150000
+            mem_mb= R["noisespectra"]["mem_mb"]
         shell:
-            """
-            srun --exclusive \
-                --nodes=1 \
-                --ntasks=1 \
-                --cpus-per-task={threads} \
-                --mem=150G \
-                bash -c '
-                    export JAX_PLATFORMS=cpu
-                    export OMP_NUM_THREADS=1
-                    export OPENBLAS_NUM_THREADS=1
-                    export MKL_NUM_THREADS=1
-                    export TF_NUM_INTRAOP_THREADS=1
-                    export TF_NUM_INTEROP_THREADS=1
-
-                    exec megatop-noisespectra-run \
-                        --config {params.config} \
-                        --sim {params.sim}
-
-                ' > {log} 2>&1
-            """
+            R["noisespectra"]["shell"]
 
 
     rule:

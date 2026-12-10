@@ -529,6 +529,7 @@ class Cl2rConfig(StrictModel):
     """Minimum multipole ell used in the cosmological analysis."""
     lmax_cosmo_analysis: int | None = None
     """Maximum multipole ell used in the cosmological analysis."""
+    DEBUG_forward_model_TF: bool = False
 
 
 class Config(StrictModel):

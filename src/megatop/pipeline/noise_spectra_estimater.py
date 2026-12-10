@@ -355,6 +355,11 @@ def noise_spectra_estimator(
     else:
         inverse_normalized_Cl_effective_TF = None
 
+    if config.cl2r_pars.DEBUG_forward_model_TF:
+        logger.warning("VERY BAD LOGIC")
+        # this should be put
+        inverse_normalized_Cl_effective_TF = None
+
     sum_noise_spectra = {}
     MemoryUsage(f"rank = {rank} ")
 
