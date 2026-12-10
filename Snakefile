@@ -8,21 +8,29 @@ Usage (local):
 
 Usage (on a SLURM allocation):
     snakemake --cores $SLURM_CPUS_PER_TASK --configfile paramfiles/e2e_check.yaml
+
+Overrides (later files win), reruns and more: docs/getting_started/snakemake.md
 """
 
 import hashlib
 import json
+import os
 from functools import partial
-from pathlib import Path
 
 from megatop import Config, DataManager
 
 if not workflow.configfiles:
     raise ValueError("Pass the megatop config: snakemake --configfile path/to/config.yaml")
 
-CONFIG_PATH = Path(workflow.configfiles[0])
-megatop_config = Config.load_yaml(CONFIG_PATH)
+# `config` is Snakemake's merge of all --configfile files (later ones override earlier ones).
+# Jobs read the merged result, saved once per output directory.
+megatop_config = Config.model_validate(config)
 manager = DataManager(megatop_config)
+CONFIG_PATH = manager.path_to_output / "config_resolved.yaml"
+_tmp = CONFIG_PATH.with_suffix(".tmp.yaml")
+megatop_config.dump_yaml(_tmp)
+_tmp.replace(CONFIG_PATH)  # atomic: running jobs never see a partial file
+assert Config.load_yaml(CONFIG_PATH) == megatop_config, "resolved config does not round-trip"
 
 N_SKY = megatop_config.map_sim_pars.n_sim
 SKY_IDS = list(range(N_SKY)) if N_SKY > 0 else [None]  # None: real data
@@ -88,7 +96,7 @@ def step(name, cli, inputs, outputs, per_sim=False, map_set=None, index_inputs=F
         output: rule_output
         log: LOGS / log_name
         params: config=CONFIG_PATH, config_hash=HASH_RUN
-        threads: 1 if per_sim else workflow.cores
+        threads: 1 if per_sim else os.cpu_count()  # Snakemake caps this at --cores
         shell: f"{cli} --config {{params.config}}{args} > {{log}} 2>&1"
 
 

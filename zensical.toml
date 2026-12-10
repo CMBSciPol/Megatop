@@ -12,7 +12,8 @@ nav = [
   "science.md",
   { "Getting started" = [
       "getting_started/installation.md",
-      "getting_started/tutorial.md"
+      "getting_started/tutorial.md",
+      "getting_started/snakemake.md"
   ] },
   { "Pipeline steps" = [
       "pipeline/mask.md",
