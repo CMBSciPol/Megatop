@@ -232,9 +232,7 @@ def weighted_comp_sep(manager: DataManager, config: Config, id_sim: int | None =
     )  # FGBuster's weighted component separation used hp.UNSEEN to ignore masked pixels
     noisecov_QU_masked = mask.apply_binary_mask(noisecov[:, 1:], binary_mask, unseen=True)
 
-    # Component separation is purely per-pixel, so flatten the pixel axes to 1D. This is
-    # a no-op for HEALPix (already 1-D) and lets the W-matrix algebra below keep its
-    # single pixel index `p` for CAR maps, whose pixel axes are 2-D (ny, nx).
+    # Component separation is per-pixel: work on a single flat pixel axis `p`.
     freq_maps_preprocessed_QU_masked = config.landscape.flatten_pix(
         freq_maps_preprocessed_QU_masked
     )
@@ -269,8 +267,7 @@ def weighted_comp_sep(manager: DataManager, config: Config, id_sim: int | None =
     W_maxL = np.einsum("ijsp, jf, fsp -> ifsp", res.invAtNA[:, :], A_maxL.T, 1 / noisecov_QU_masked)
 
     res.W_maxL = W_maxL  # kept with a flat pixel axis (consumed per-pixel downstream)
-    # Restore the native pixel geometry on the component maps so map2cl can build the
-    # NaMaster fields (CAR needs the 2-D (ny, nx) layout); no-op for HEALPix.
+    # map2cl builds NaMaster fields from res.s, so it needs the native pixel geometry.
     res.s = config.landscape.unflatten_pix(res.s)
 
     logger.info(f"Success: {res.success} -> {res.message}")

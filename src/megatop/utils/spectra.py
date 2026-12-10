@@ -144,7 +144,7 @@ def compute_auto_cross_cl_from_maps_dict(
     return cl_dict
 
 
-def get_common_beam_wpix(common_beam_fwhm_arcmin: float, landscape, lmax: int):
+def get_common_beam_wpix(common_beam_fwhm_arcmin: float, landscape: AbstractLandscape, lmax: int):
     Bl_gauss_common = hp.gauss_beam(np.radians(common_beam_fwhm_arcmin / 60.0), lmax=lmax, pol=True)
     if landscape.is_car:
         # CAR pixel window is anisotropic and removed in map space during

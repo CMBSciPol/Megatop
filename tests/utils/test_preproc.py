@@ -4,20 +4,10 @@ import pytest
 from pixell import enmap, utils
 
 import megatop.utils.harmonic as hu
-from megatop.landscapes import CARLandscape
 from megatop.utils import preproc
 
 NSIDE = 8
 RNG = np.random.default_rng()
-
-
-def _car_landscape():
-    shape, wcs = enmap.geometry(
-        pos=[[-5 * utils.degree, -5 * utils.degree], [5 * utils.degree, 5 * utils.degree]],
-        res=0.5 * utils.degree,
-        proj="car",
-    )
-    return CARLandscape(shape, wcs), shape, wcs
 
 
 def test_common_nside():
@@ -37,8 +27,9 @@ def test_nside_too_small():
         _ = preproc.common_beam_and_nside(NSIDE, 1, np.ones(2), [map_1, map_2], 2 * NSIDE)
 
 
-def test_common_beam_car_preserves_geometry():
-    landscape, shape, wcs = _car_landscape()
+def test_common_beam_car_preserves_geometry(car_landscape):
+    landscape = car_landscape
+    shape = landscape.shape
     lmax = 2 * 16
     maps = [landscape.synfast(np.ones((4, lmax + 1)), lmax=lmax, seed=[i]) for i in range(2)]
     out = preproc.common_beam_and_nside(
@@ -49,8 +40,9 @@ def test_common_beam_car_preserves_geometry():
     assert np.all(np.isfinite(out))
 
 
-def test_read_input_maps_car(tmp_path):
-    landscape, shape, wcs = _car_landscape()
+def test_read_input_maps_car(tmp_path, car_landscape):
+    landscape = car_landscape
+    shape = landscape.shape
     paths = []
     for i in range(2):
         m = landscape.zeros((3,)) + i
@@ -62,10 +54,11 @@ def test_read_input_maps_car(tmp_path):
     assert maps[0].shape == (3, *shape[-2:])
 
 
-def test_common_beam_car_removes_pixel_window():
+def test_common_beam_car_removes_pixel_window(car_landscape):
     # The mocker applies the CAR pixel window with enmap.apply_window; preprocessing must
     # remove it (on the unmasked map) so the output equals the window-free SHT round trip.
-    landscape, shape, wcs = _car_landscape()
+    landscape = car_landscape
+    wcs = landscape.wcs
     lmax = 2 * 16
     m = landscape.synfast(np.ones((4, lmax + 1)), lmax=lmax, seed=[0])
     # Same input and common beam: only the window removal and the SHT round trip remain.
@@ -75,8 +68,9 @@ def test_common_beam_car_removes_pixel_window():
     assert np.allclose(out[0], expected)
 
 
-def test_read_map_car_rejects_other_geometry(tmp_path):
-    landscape, shape, wcs = _car_landscape()
+def test_read_map_car_rejects_other_geometry(tmp_path, car_landscape):
+    landscape = car_landscape
+    shape = landscape.shape
     # Same pixel shape, patch shifted by 1 degree: must not be read silently.
     shifted_shape, shifted_wcs = enmap.geometry(
         pos=[[-4 * utils.degree, -5 * utils.degree], [6 * utils.degree, 5 * utils.degree]],

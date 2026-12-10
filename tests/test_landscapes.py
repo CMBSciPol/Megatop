@@ -224,19 +224,16 @@ def test_stack_car_preserves_wcs(tmp_path):
 # --- flatten / unflatten pixel axes ---
 
 
-def test_flatten_pix_healpix_is_noop():
-    p = land.HealpixLandscape(NSIDE)
-    m = np.arange(2 * hp.nside2npix(NSIDE), dtype=np.float64).reshape(2, hp.nside2npix(NSIDE))
-    assert p.flatten_pix(m).shape == m.shape
-    assert np.array_equal(p.unflatten_pix(p.flatten_pix(m)), m)
-
-
-def test_flatten_unflatten_roundtrip_car(tmp_path):
-    _, shape, wcs = make_car_config(tmp_path)
-    p = land.CARLandscape(shape, wcs)
-    m = np.asarray(p.zeros((3, 2)) + RNG.standard_normal((3, 2, *shape[-2:])))
+@pytest.mark.parametrize("pixelization", ["healpix", "car"])
+def test_flatten_unflatten_roundtrip(tmp_path, pixelization):
+    if pixelization == "healpix":
+        p = land.HealpixLandscape(NSIDE)
+    else:
+        _, shape, wcs = make_car_config(tmp_path)
+        p = land.CARLandscape(shape, wcs)
+    m = RNG.standard_normal((3, 2, *p.pixel_shape))
     flat = p.flatten_pix(m)
-    assert flat.shape == (3, 2, shape[-2] * shape[-1])
+    assert flat.shape == (3, 2, int(np.prod(p.pixel_shape)))
     assert np.array_equal(p.unflatten_pix(flat), m)
 
 
