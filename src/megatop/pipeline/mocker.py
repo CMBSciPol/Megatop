@@ -437,7 +437,8 @@ def main_signal():
 
     binary_mask = config.landscape.read_map(manager.path_to_binary_mask)
     common_nhits_map = config.landscape.read_map(manager.path_to_common_nhits_map)
-    func_signal(args.sim, manager, config, binary_mask, common_nhits_map)
+    obsmat_funcs = load_obsmat(manager, config) if config.map_sim_pars.filter_sims else None
+    func_signal(args.sim, manager, config, binary_mask, common_nhits_map, obsmat_funcs=obsmat_funcs)
 
 
 def main_noise():

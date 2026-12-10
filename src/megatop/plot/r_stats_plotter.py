@@ -114,8 +114,8 @@ def plot_r_statistics(managers, configs):
 def main():
     parser = argparse.ArgumentParser(description="Plotter for component separation output")
     parser.add_argument(
-        "--configs", type=Path, nargs="+", help="List of config files"
-    )  # Accept multiple configs
+        "--configs", "--config", dest="configs", type=Path, nargs="+", help="config file(s)"
+    )
     args = parser.parse_args()
 
     if not args.configs:
