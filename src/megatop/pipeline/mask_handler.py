@@ -1,8 +1,6 @@
 import argparse
 from pathlib import Path
 from typing import get_args
-from urllib.error import URLError
-from urllib.request import urlopen
 
 import healpy as hp
 import numpy as np
@@ -12,11 +10,6 @@ from megatop import DataManager
 from megatop.config import Config, ValidPlanckGalKey
 from megatop.utils import Timer, logger, mask
 from megatop.utils.mpi import get_world
-
-PLANCK_MASK_GALPLANE_URL = (
-    "http://pla.esac.esa.int/pla/aio/product-action?"
-    "MAP.MAP_ID=HFI_Mask_GalPlane-apo0_2048_R2.00.fits"
-)
 
 # Resampling the galactic mask (HEALPix ud_grade or CAR reproject) makes it
 # fractional; re-binarize by keeping target pixels with majority good coverage.
@@ -58,19 +51,20 @@ def mask_handler(manager: DataManager, config: Config):
         galactic_mask = np.ones(hp.nside2npix(config.nside))
 
         if config.masks_pars.include_galactic:
-            # Download Planck galactic mask
+            # Planck galactic mask: local file if given, else cached download
             gal_key = config.masks_pars.gal_key
             index = get_args(ValidPlanckGalKey).index(gal_key)
             logger.info(f"Using Planck {gal_key!r} galactic mask ({index = })")
-            try:
-                logger.info(f"Downloading mask from {PLANCK_MASK_GALPLANE_URL}")
-                with urlopen(PLANCK_MASK_GALPLANE_URL) as _:
-                    # read only the requested field
-                    galactic_mask = hp.read_map(PLANCK_MASK_GALPLANE_URL, field=index)
-            except URLError as e:
-                msg = "Failed to acess URL for Planck galactic mask"
-                logger.error(msg)
-                raise RuntimeError(msg) from e
+            if (path := config.masks_pars.input_galactic_mask) is not None:
+                logger.info(f"Reading galactic mask from {path}")
+            else:
+                try:
+                    path = mask.fetch_planck_galactic_mask()
+                except OSError as e:  # URLError, HTTPError and timeouts are all OSError
+                    msg = f"Failed to download Planck galactic mask. {mask.OFFLINE_HINT}"
+                    logger.error(msg)
+                    raise RuntimeError(msg) from e
+            galactic_mask = hp.read_map(path, field=index)
             # Rotate from galactic to equatorial coordinates
             r = hp.Rotator(coord=["G", "C"])
             galactic_mask = r.rotate_map_pixel(galactic_mask)

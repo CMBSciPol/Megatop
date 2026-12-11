@@ -1,32 +1,57 @@
-import io
 import os
-import sys
 from pathlib import Path
-from urllib.error import URLError
-from urllib.request import urlopen
 
 import healpy as hp
 import numpy as np
 import pymaster as nmt
-from astropy.io import fits
+from astropy.utils.data import download_file
 from pixell import enmap
 from pixell import utils as pu
 
 import megatop.utils.harmonic as hu
-from megatop.config import SO_NOMINAL
+from megatop.config import SO_NOMINAL, SONominalKey
 
 from .logger import logger
 from .timer import function_timer
 
-SO_NOMINAL_HITMAP_URL = (
-    "https://portal.nersc.gov/cfs/sobs/users/so_bb/norm_nHits_SA_35FOV_ns512.fits"
-)
+SO_NOMINAL_HITMAP_URL = "https://portal.nersc.gov/cfs/sobs/users/so_bb/norm_nHits_SA_35FOV_ns512.fits"  # fmt: skip
 
 # Override the SO nominal hitmap source with a local file (e.g. a small fixture
 # for CI/tests). When set, no network access is performed.
 SO_NOMINAL_HITMAP_PATH = os.getenv("SO_NOMINAL_HITMAP_PATH", None)
 
 HEALPY_DATA_PATH = os.getenv("HEALPY_LOCAL_DATA", None)
+
+OFFLINE_HINT = (
+    "Not in the astropy cache and download failed. Without internet access (e.g. "
+    "compute nodes), run `megatop-prefetch --config <config>` from a login node, "
+    "or point the config at a local file."
+)
+
+# Same file from the ESA archive, then the IRSA mirror if ESA is down.
+PLANCK_MASK_GALPLANE_URLS = (
+    "http://pla.esac.esa.int/pla/aio/product-action?MAP.MAP_ID=HFI_Mask_GalPlane-apo0_2048_R2.00.fits",
+    "https://irsa.ipac.caltech.edu/data/Planck/release_2/ancillary-data/masks/HFI_Mask_GalPlane-apo0_2048_R2.00.fits",
+)  # fmt: skip
+
+
+def fetch_so_nominal_hitmap() -> str:
+    """Local path of the SO nominal hitmap, downloaded into the astropy cache if needed."""
+    logger.debug(f"Fetching nominal hit map from {SO_NOMINAL_HITMAP_URL}")
+    return download_file(SO_NOMINAL_HITMAP_URL, cache=True, timeout=30)
+
+
+def fetch_planck_galactic_mask() -> str:
+    """Local path of the Planck GalPlane masks file, downloaded into the astropy cache if needed."""
+    logger.debug(f"Fetching Planck galactic mask from {PLANCK_MASK_GALPLANE_URLS}")
+    # Tries each source in order; cached under the first URL either way
+    return download_file(
+        PLANCK_MASK_GALPLANE_URLS[0],
+        cache=True,
+        timeout=60,
+        sources=list(PLANCK_MASK_GALPLANE_URLS),
+    )
+
 
 # def get_norm_nhits_from_depth(depth_maps):
 #     """
@@ -79,38 +104,30 @@ def read_depth_maps(list_depthmapname: list[Path], nside: int):
     return np.array(depth_maps, dtype=np.float64)
 
 
-def read_nhits_maps(list_hitmapname: list[Path], nside: int):
+def read_nhits_maps(names: list[SONominalKey | Path], nside: int):
     """
     Read hit maps and ud_grade. Maps are assumed equatorial (celestial).
     """
     nhits_maps = []
     so_nominal_nhits = None
-    for hitmapname in list_hitmapname:
-        if hitmapname == SO_NOMINAL:
+    for name in names:
+        if name == SO_NOMINAL:
             if so_nominal_nhits is None:
                 if SO_NOMINAL_HITMAP_PATH is not None:
                     logger.info(f"Reading nominal hit map from {SO_NOMINAL_HITMAP_PATH}")
                     so_nominal_nhits = hp.read_map(SO_NOMINAL_HITMAP_PATH)
                 else:
                     try:
-                        logger.info(f"Downloading nominal hit map from {SO_NOMINAL_HITMAP_URL}")
-                        # Fetch once into memory (bounded by timeout), then let healpy
-                        # parse the bytes — avoids a second, unbounded URL read.
-                        with (
-                            urlopen(SO_NOMINAL_HITMAP_URL, timeout=30) as resp,
-                            fits.open(io.BytesIO(resp.read())) as hdul,
-                        ):
-                            so_nominal_nhits = hp.read_map(hdul)
-                    except URLError:
-                        logger.error("Nominal hitmap download failed")
-                        logger.error("Exiting mask_handler without creating a mask")
-                        sys.exit()
+                        path = fetch_so_nominal_hitmap()
+                    except OSError as e:  # URLError, HTTPError and timeouts are all OSError
+                        msg = f"Failed to download SO nominal hitmap. {OFFLINE_HINT}"
+                        logger.error(msg)
+                        raise RuntimeError(msg) from e
+                    so_nominal_nhits = hp.read_map(path)
                 so_nominal_nhits = hp.ud_grade(so_nominal_nhits, nside, power=-2)
             nhits_maps.append(so_nominal_nhits)
         else:
-            nhits_maps.append(
-                hp.ud_grade(hp.read_map(hitmapname, field=0), nside_out=nside, power=-2)
-            )
+            nhits_maps.append(hp.ud_grade(hp.read_map(name, field=0), nside_out=nside, power=-2))
     return np.array(nhits_maps, dtype=np.float64)
 
 
