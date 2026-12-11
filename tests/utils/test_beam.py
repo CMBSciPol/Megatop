@@ -106,7 +106,8 @@ def test_get_bls_rejects_non_positive(tmp_path):
 
 
 def test_common_beam_from_file(tmp_path):
-    """A beam read from file is swapped for the common Gaussian beam, at fixed nside."""
+    """A beam read from file is swapped for the common Gaussian beam (and the input pixel
+    window removed), at fixed nside."""
     ell = np.arange(LMAX + 1)
     g = beam.gaussian_bl(40.0, LMAX)
     np.savetxt(tmp_path / "g.txt", np.array([ell, g[0], g[1]]).T)
@@ -118,8 +119,10 @@ def test_common_beam_from_file(tmp_path):
     ratio = hp.gauss_beam(np.radians(1.0), lmax=LMAX, pol=True) / hp.gauss_beam(
         np.radians(40.0 / 60), lmax=LMAX, pol=True
     )
+    wpix = hp.pixwin(NSIDE, pol=True, lmax=LMAX)
+    wpix[1][:2] = 1.0
     for i in range(3):
-        alm[i] = hp.almxfl(alm[i], ratio[:, min(i, 1)])
+        alm[i] = hp.almxfl(alm[i], ratio[:, min(i, 1)] / wpix[min(i, 1)])
     expected = hp.alm2map(alm, NSIDE, lmax=LMAX)
     np.testing.assert_allclose(out[0], expected, atol=1e-8)
 

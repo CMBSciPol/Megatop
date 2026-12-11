@@ -30,7 +30,7 @@ def homemade_unbin_cell(binned_cell, nmt_bins):
 def preprocess_map(
     manager: DataManager, config: Config, id_sim: int | None = None, mask_output=True
 ):
-    input_maps = read_input_maps(manager.get_maps_filenames(id_sim))
+    input_maps = read_input_maps(manager.get_maps_filenames(id_sim), config.landscape)
 
     for i, map_set in enumerate(config.map_sets):
         if map_set.external_sky_map is not None and map_set.external_sky_map.correction != 1.0:
@@ -45,10 +45,9 @@ def preprocess_map(
     )
 
     use_harmonic = config.parametric_sep_pars.use_harmonic_compsep
-
     # Always go through common_beam_and_nside, even when the input beams already match the
-    # common beam: this also band-limits the maps to config.lmax and sets the nside, exactly
-    # as done for the noise simulations in noise_preprocesser.
+    # common beam: this is where the pixel window is removed, and it also band-limits the maps
+    # to config.lmax and sets the nside, exactly as done for the noise simulations.
     freq_maps_convolved = common_beam_and_nside(
         nside=config.nside,
         common_beam=config.pre_proc_pars.common_beam_correction,
@@ -60,12 +59,12 @@ def preprocess_map(
 
     if not use_harmonic:
         if mask_output:
-            binary_mask = hp.read_map(manager.path_to_binary_mask)
+            binary_mask = config.landscape.read_map(manager.path_to_binary_mask)
             freq_maps_convolved = apply_binary_mask(freq_maps_convolved, binary_mask=binary_mask)
         return freq_maps_convolved
 
     logger.info("Using harmonic pipeline for component separation. Pre-processing will output alms")
-    analysis_mask = hp.read_map(manager.path_to_analysis_mask)
+    analysis_mask = config.landscape.read_map(manager.path_to_analysis_mask)
 
     freq_alms_convolved = masked_alms(
         freq_maps=freq_maps_convolved,

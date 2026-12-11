@@ -1,3 +1,8 @@
+"""Legacy mask diagnostics (spin derivatives, f_sky, pure-B variance).
+
+HEALPix only and not part of the Snakemake workflow; CAR runs are not supported.
+"""
+
 import healpy as hp
 import matplotlib.pyplot as plt
 import numpy as np

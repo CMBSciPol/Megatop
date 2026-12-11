@@ -2,7 +2,6 @@ import argparse
 from functools import partial
 from pathlib import Path
 
-import healpy as hp
 import numpy as np
 
 from megatop import Config, DataManager
@@ -11,7 +10,7 @@ from megatop.utils.binning import load_nmt_binning
 from megatop.utils.mpi import get_world
 from megatop.utils.spectra import (
     compute_auto_cross_cl_from_maps_dict,
-    get_common_beam_wpix,
+    gauss_beam_pol,
     initialize_nmt_workspace,
     limit_namaster_output,
 )
@@ -24,14 +23,12 @@ def spectra_estimation(manager: DataManager, config: Config, id_sim: int):
     nmt_bins = load_nmt_binning(manager)
 
     # Loading analysis mask
-    analysis_mask = hp.read_map(manager.path_to_analysis_mask)
-    binary_mask = hp.read_map(manager.path_to_binary_mask).astype(bool)
+    analysis_mask = config.landscape.read_map(manager.path_to_analysis_mask)
+    binary_mask = config.landscape.read_map(manager.path_to_binary_mask).astype(bool)
 
-    # Generating effective beam: after preprocessing, all frequency maps (hence all components)
-    # share the common beam and the pixel window at config.nside.
-    effective_beam_CMB = get_common_beam_wpix(
-        config.pre_proc_pars.common_beam_correction, config.nside, config.lmax
-    )
+    # Generating effective beam: preprocessed maps (hence all components after compsep)
+    # carry the common beam and no pixel window.
+    effective_beam_CMB = gauss_beam_pol(config.pre_proc_pars.common_beam_correction, config.lmax)
     # effective_beam_CMB = np.ones_like(effective_beam_CMB)  # No beam for now
     # TODO: deconvolve the beam by hand, namaster implementation is not well tested / supported, although no clear sign of issues for now...
 
@@ -45,6 +42,7 @@ def spectra_estimation(manager: DataManager, config: Config, id_sim: int):
             purify_b=config.map2cl_pars.purify_b,
             n_iter=config.map2cl_pars.n_iter_namaster,
             lmax=config.lmax,
+            landscape=config.landscape,
         )
 
     if (
@@ -74,6 +72,7 @@ def spectra_estimation(manager: DataManager, config: Config, id_sim: int):
                 lmax=config.lmax,
                 purify_b=config.map2cl_pars.purify_b,
                 purify_e=config.map2cl_pars.purify_e,
+                landscape=config.landscape,
             )
             Cl_WmaxL[0, 0, freq] = all_Cls_WmaxL_freq["CMBxCMB"]
             Cl_WmaxL[0, 1, freq] = all_Cls_WmaxL_freq["CMBxDust"]
@@ -122,6 +121,7 @@ def spectra_estimation(manager: DataManager, config: Config, id_sim: int):
             purify_b=config.map2cl_pars.purify_b,
             purify_e=config.map2cl_pars.purify_e,
             inverse_effective_transfer_function=inverse_normalized_Cl_effective_TF,
+            landscape=config.landscape,
         )
 
     # Limiting the output to the desired l range

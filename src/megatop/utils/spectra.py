@@ -1,17 +1,14 @@
-import os
 from typing import Literal
 
 import camb
-import healpy as hp
 import numpy as np
 import pymaster as nmt
 from numpy.typing import NDArray
 
 import megatop.utils.harmonic as hu
 from megatop.config import CAMBCosmoPars
+from megatop.landscapes import AbstractLandscape
 from megatop.utils import logger
-
-HEALPY_DATA_PATH = os.getenv("HEALPY_LOCAL_DATA", None)
 
 CAMBSpectraKey = Literal[
     "total",
@@ -81,8 +78,11 @@ def compute_auto_cross_cl_from_maps_dict(
     purify_b: bool,
     purify_e: bool,
     inverse_effective_transfer_function: NDArray | None = None,
+    *,
+    landscape: AbstractLandscape,
 ):
-    # Create the fields
+    # A CAR landscape selects CAR fields (pymaster builds them on the CAR geometry from
+    # its wcs); the CAR pixel window was already removed in preprocessing.
     fields = []
     for key in maps_dict:
         fields.append(
@@ -97,6 +97,7 @@ def compute_auto_cross_cl_from_maps_dict(
                 n_iter_mask=n_iter,
                 lmax=lmax,
                 lmax_mask=lmax,
+                wcs=landscape.wcs,
             )
         )
 
@@ -139,13 +140,9 @@ def compute_auto_cross_cl_from_maps_dict(
     return cl_dict
 
 
-def get_common_beam_wpix(common_beam_fwhm_arcmin: float, nside: int, lmax: int):
-    wpix_out = hp.pixwin(
-        nside, pol=True, lmax=lmax, datapath=HEALPY_DATA_PATH
-    )  # Pixel window function of output maps
-    Bl_gauss_common = hu.gauss_beam(common_beam_fwhm_arcmin, lmax, pol=True)
-
-    return Bl_gauss_common[:, 1] * wpix_out[1]  # TODO only polarisation one ?
+def gauss_beam_pol(fwhm_arcmin: float, lmax: int):
+    """Polarization (E-mode) Gaussian beam window function, shape `(lmax + 1,)`."""
+    return hu.gauss_beam(fwhm_arcmin, lmax, pol=True)[:, 1]
 
 
 def initialize_nmt_workspace(
@@ -156,6 +153,8 @@ def initialize_nmt_workspace(
     purify_b: bool,
     n_iter: int,
     lmax: int,
+    *,
+    landscape: AbstractLandscape,
 ):
     fields_init_wsp = nmt.NmtField(
         mask=analysis_mask,
@@ -168,6 +167,7 @@ def initialize_nmt_workspace(
         n_iter_mask=n_iter,
         lmax=lmax,
         lmax_mask=lmax,
+        wcs=landscape.wcs,
     )
     return nmt.NmtWorkspace.from_fields(fields_init_wsp, fields_init_wsp, nmt_bins)
 
@@ -200,6 +200,8 @@ def spectra_from_namaster(
     beam=None,
     return_all_spectra=False,
     lmax=None,
+    *,
+    landscape: AbstractLandscape,
 ):
     """
     Computes the auto and cross-spectra from the frequency noise maps using NaMaster.
@@ -266,6 +268,7 @@ def spectra_from_namaster(
             n_iter=10,
             lmax=lmax,
             lmax_mask=lmax,
+            wcs=landscape.wcs,
         )
         if reset_workspace:
             workspaceff = nmt.NmtWorkspace.from_fields(fields, fields, nmt_bins)

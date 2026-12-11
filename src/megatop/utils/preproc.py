@@ -5,8 +5,10 @@ import healpy as hp
 import numpy as np
 import numpy.typing as npt
 import pymaster as nmt
+from pixell import enmap
 
 import megatop.utils.harmonic as hu
+from megatop.landscapes import AbstractLandscape
 from megatop.utils import mask
 from megatop.utils.compsep import set_alm_tozero_above_lmax, set_alm_tozero_below_lmin
 
@@ -27,34 +29,31 @@ def common_beam_and_nside(
     DEBUGtruncatealms: bool = False,
     DEBUGlm_range: tuple[int, int] | None = None,
 ):
+    """Convolve maps to a common beam and HEALPix `nside`.
+
+    CAR maps keep their input geometry (`nside` is ignored). Their anisotropic pixel
+    window is removed with `enmap.apply_window(pow=-1)` *before* any masking: it is
+    FFT-based on the periodic patch, so it exactly undoes the mocker's
+    `apply_window(pow=1)` only on the full map (on a masked map the sharp mask edge
+    rings into the analysis region). HEALPix maps have their (isotropic) input pixel
+    window divided out in harmonic space. Outputs of both geometries carry no pixel
+    window, so their effective beam is the Gaussian common beam alone.
+    """
     # TODO: remove DEBUGtruncatealms and DEBUGlm_range after testing
-    nside_input_maps = [hp.npix2nside(m.shape[-1]) for m in freq_maps]
-    if any(n < nside for n in nside_input_maps):
-        raise ValueError("Some input maps have smaller nside than target. Check your yaml.")
+    is_car = isinstance(freq_maps[0], enmap.ndmap)
+    if is_car:
+        logger.info(f"Common beam correction -> {common_beam} arcmin (CAR, same geometry)")
+    else:
+        nside_input_maps = [hp.npix2nside(m.shape[-1]) for m in freq_maps]
+        if any(n < nside for n in nside_input_maps):
+            raise ValueError("Some input maps have smaller nside than target. Check your yaml.")
+        logger.info(f"Common beam correction -> {common_beam} arcmin and NSIDE -> {nside}")
 
     freq_maps_out = []
     freq_alms_out = []
-    logger.info(f"Common beam correction -> {common_beam} arcmin and NSIDE -> {nside}")
-
-    wpix_out = hp.pixwin(
-        nside,
-        pol=True,
-        lmax=lmax,
-        datapath=HEALPY_DATA_PATH,
-    )  # Pixel window function of output maps
     Bl_gauss_common = hu.gauss_beam(common_beam, lmax, pol=True)
 
     for i_beam, bl in enumerate(frequency_bls):
-        # Input window function. WARNING: Must be done in the loop, as input map don't necessarily have the same nside (e.g. MSS2)
-        wpix_in = hp.pixwin(
-            nside_input_maps[i_beam],
-            pol=True,
-            lmax=lmax,
-            datapath=HEALPY_DATA_PATH,
-        )  # Pixel window function of input maps
-        wpix_in[1][0:2] = 1.0  # in order not to divide by 0
-
-        # beam corrections
         bl_correction_T = Bl_gauss_common[:, 0] / bl[0]
         bl_correction_P = Bl_gauss_common[:, 1] / bl[1]
         # spin-2 beams are undefined at ell < 2
@@ -63,46 +62,46 @@ def common_beam_and_nside(
                 f"Common beam ({common_beam} arcmin) is narrower than input beam {i_beam} "
                 "at some ell: the beam correction amplifies those scales"
             )
+        sm_corr_T, sm_corr_P = bl_correction_T, bl_correction_P
+        m = freq_maps[i_beam]
+        if is_car:
+            m = enmap.apply_window(m, pow=-1)
+        else:
+            # Input window must be computed per map: input nsides may differ (e.g. MSS2)
+            wpix_in = hp.pixwin(
+                nside_input_maps[i_beam], pol=True, lmax=lmax, datapath=HEALPY_DATA_PATH
+            )
+            wpix_in[1][0:2] = 1.0  # in order not to divide by 0
+            sm_corr_T = sm_corr_T / wpix_in[0]
+            sm_corr_P = sm_corr_P / wpix_in[1]
 
-        sm_corr_T = bl_correction_T * wpix_out[0] / wpix_in[0]
-        sm_corr_P = bl_correction_P * wpix_out[1] / wpix_in[1]
-
-        # map-->alm
-        alms_in = hu.map2alm(freq_maps[i_beam], spin=[0, 2], lmax=lmax)
-
-        # change beam and wpix
+        alms_in = hu.map2alm(m, spin=[0, 2], lmax=lmax)
         hu.almxfl(alms_in[0], sm_corr_T, inplace=True)
         hu.almxfl(alms_in[1:], sm_corr_P, inplace=True)
 
         if DEBUGtruncatealms:
-            logger.warning("WARNING WARNING WARNING WARNING WARNING WARNING")
             logger.warning("DEBUG TRUNCATE ALMS IS ON")
-            logger.warning("WARNING WARNING WARNING WARNING WARNING WARNING")
             if DEBUGlm_range is not None:
-                lmin, lmax = DEBUGlm_range
-
-                alms_in[0] = set_alm_tozero_above_lmax(alms_in[0], lmax)
-                alms_in[1] = set_alm_tozero_above_lmax(alms_in[1], lmax)
-                alms_in[2] = set_alm_tozero_above_lmax(alms_in[2], lmax)
-
-                alms_in[0] = set_alm_tozero_below_lmin(alms_in[0], lmin)
-                alms_in[1] = set_alm_tozero_below_lmin(alms_in[1], lmin)
-                alms_in[2] = set_alm_tozero_below_lmin(alms_in[2], lmin)
+                lmin_dbg, lmax_dbg = DEBUGlm_range
+                for k in range(3):
+                    alms_in[k] = set_alm_tozero_above_lmax(alms_in[k], lmax_dbg)
+                    alms_in[k] = set_alm_tozero_below_lmin(alms_in[k], lmin_dbg)
 
         if output_alms:
             freq_alms_out.append(alms_in)
 
-        # alm-->map
-        out_map = hu.alm2map(alms_in, spin=[0, 2], nside=nside, lmax=lmax)
-
+        if is_car:
+            out_map = hu.alm2map(alms_in, spin=[0, 2], shape=m.shape, wcs=m.wcs, lmax=lmax)
+        else:
+            out_map = hu.alm2map(alms_in, spin=[0, 2], nside=nside, lmax=lmax)
         freq_maps_out.append(out_map)
+
     if output_alms:
         return np.array(freq_maps_out), np.array(freq_alms_out)
-
     return np.array(freq_maps_out)
 
 
-def read_input_maps(list_mapnames: list[Path]) -> list[npt.ArrayLike]:
+def read_input_maps(list_mapnames: list[Path], landscape: AbstractLandscape) -> list[npt.ArrayLike]:
     """
     This function reads the frequency maps from the files and returns them as an array.
 
@@ -110,6 +109,8 @@ def read_input_maps(list_mapnames: list[Path]) -> list[npt.ArrayLike]:
     ----------
     list_mapnames: list
         list of paths to maps
+    landscape: AbstractLandscape
+        Pixelisation of the run; dispatches the read to healpy (HEALPix) or pixell (CAR).
 
     Returns
     -------
@@ -122,7 +123,7 @@ def read_input_maps(list_mapnames: list[Path]) -> list[npt.ArrayLike]:
     freq_maps_input = []
     for mapname in list_mapnames:
         logger.debug(f"Reading map from {mapname}")
-        freq_maps_input.append(hp.read_map(mapname, field=None, dtype=np.float64))
+        freq_maps_input.append(landscape.read_map(mapname))
     return freq_maps_input
 
 

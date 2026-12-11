@@ -16,6 +16,7 @@ from megatop.config import (
 )
 
 NSIDE = 32
+RNG = np.random.default_rng(0)
 
 
 def make_car_config(tmp_path, lmax=2 * NSIDE):
@@ -218,6 +219,22 @@ def test_stack_car_preserves_wcs(tmp_path):
     assert isinstance(stacked, enmap.ndmap)
     assert stacked.shape == (2, 3, *shape[-2:])
     assert stacked.wcs is not None
+
+
+# --- flatten / unflatten pixel axes ---
+
+
+@pytest.mark.parametrize("pixelization", ["healpix", "car"])
+def test_flatten_unflatten_roundtrip(tmp_path, pixelization):
+    if pixelization == "healpix":
+        p = land.HealpixLandscape(NSIDE)
+    else:
+        _, shape, wcs = make_car_config(tmp_path)
+        p = land.CARLandscape(shape, wcs)
+    m = RNG.standard_normal((3, 2, *p.pixel_shape))
+    flat = p.flatten_pix(m)
+    assert flat.shape == (3, 2, int(np.prod(p.pixel_shape)))
+    assert np.array_equal(p.unflatten_pix(flat), m)
 
 
 # --- working nside ---

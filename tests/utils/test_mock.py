@@ -43,42 +43,6 @@ def make_car_config(tmp_path, lmax=2 * 16):
     return cfg, shape
 
 
-class _FakeEmission:
-    def __init__(self, arr):
-        self.value = arr
-
-
-class _FakeSky:
-    """Offline stand-in for `pysm3.Sky` that records how often it is built."""
-
-    call_count = 0
-    last_nside = None
-
-    def __init__(self, nside, preset_strings=None, output_unit=None):
-        type(self).call_count += 1
-        type(self).last_nside = nside
-        self.nside = nside
-
-    def get_emission(self, freq, weights=None):
-        return _FakeEmission(RNG.random((3, hp.nside2npix(self.nside))))
-
-
-@pytest.fixture
-def fake_pysm_sky(monkeypatch):
-    """Replace `pysm3.Sky` with an offline stub.
-
-    The real `Sky` downloads template FITS files from a flaky remote (NERSC
-    portal), which makes the foreground tests slow and network-bound. The stub
-    returns random HEALPix emission of the right shape so the tests still
-    exercise megatop's wrapper (`reproject`/`stack`/landscape handling) without
-    any network access. Tests assert `_FakeSky.call_count` to prove the patch
-    actually took effect (otherwise a passing test could be silently hitting
-    the network or a local astropy cache).
-    """
-    _FakeSky.call_count = 0
-    monkeypatch.setattr(mock, "Sky", _FakeSky)
-
-
 def test_shape_white_noise_map():
     freq_maps = mock.get_noise_map_from_white_noise(1.0, HEALPIX)
     assert freq_maps.shape == (3, hp.nside2npix(NSIDE))
@@ -113,8 +77,7 @@ def test_pysm_render_nside(sky_model, working, expected):
     assert mock.pysm_render_nside(sky_model, working) == expected
 
 
-@pytest.mark.usefixtures("fake_pysm_sky")
-def test_shape_fg_map():
+def test_shape_fg_map(fake_pysm_sky):
     map_sets = [
         MapSetConfig(freq_tag=100, exp_tag="test", nhits_map_path="SO_nominal", beam=10.0),
         MapSetConfig(freq_tag=200, exp_tag="test", nhits_map_path="SO_nominal", beam=10.0),
@@ -124,9 +87,9 @@ def test_shape_fg_map():
     map_sets[1].frequency = 200
     map_sets[1].weight = 1
     freq_maps = mock.generate_map_fgs_pysm(map_sets, 2 * NSIDE, ["d0"], HEALPIX)
-    assert _FakeSky.call_count == 1  # the stub ran, not the real pysm3.Sky
+    assert fake_pysm_sky.call_count == 1  # the stub ran, not the real pysm3.Sky
     assert (
-        _FakeSky.last_nside == 512
+        fake_pysm_sky.call_args.kwargs["nside"] == 512
     )  # rendered at the d0 template native (512), not the output nside
     assert freq_maps.shape == (2, 3, hp.nside2npix(NSIDE))
 
