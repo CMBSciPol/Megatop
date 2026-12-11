@@ -1,26 +1,21 @@
-import io
 import os
 import sys
 from pathlib import Path
-from urllib.error import URLError
-from urllib.request import urlopen
 
 import healpy as hp
 import numpy as np
 import pymaster as nmt
-from astropy.io import fits
+from astropy.utils.data import download_file
 from pixell import enmap
 from pixell import utils as pu
 
 import megatop.utils.harmonic as hu
-from megatop.config import SO_NOMINAL
+from megatop.config import SO_NOMINAL, SONominalKey
 
 from .logger import logger
 from .timer import function_timer
 
-SO_NOMINAL_HITMAP_URL = (
-    "https://portal.nersc.gov/cfs/sobs/users/so_bb/norm_nHits_SA_35FOV_ns512.fits"
-)
+SO_NOMINAL_HITMAP_URL = "https://portal.nersc.gov/cfs/sobs/users/so_bb/norm_nHits_SA_35FOV_ns512.fits"  # fmt: skip
 
 # Override the SO nominal hitmap source with a local file (e.g. a small fixture
 # for CI/tests). When set, no network access is performed.
@@ -79,38 +74,31 @@ def read_depth_maps(list_depthmapname: list[Path], nside: int):
     return np.array(depth_maps, dtype=np.float64)
 
 
-def read_nhits_maps(list_hitmapname: list[Path], nside: int):
+def read_nhits_maps(names: list[SONominalKey | Path], nside: int):
     """
     Read hit maps and ud_grade. Maps are assumed equatorial (celestial).
     """
     nhits_maps = []
     so_nominal_nhits = None
-    for hitmapname in list_hitmapname:
-        if hitmapname == SO_NOMINAL:
+    for name in names:
+        if name == SO_NOMINAL:
             if so_nominal_nhits is None:
                 if SO_NOMINAL_HITMAP_PATH is not None:
                     logger.info(f"Reading nominal hit map from {SO_NOMINAL_HITMAP_PATH}")
                     so_nominal_nhits = hp.read_map(SO_NOMINAL_HITMAP_PATH)
                 else:
                     try:
-                        logger.info(f"Downloading nominal hit map from {SO_NOMINAL_HITMAP_URL}")
-                        # Fetch once into memory (bounded by timeout), then let healpy
-                        # parse the bytes — avoids a second, unbounded URL read.
-                        with (
-                            urlopen(SO_NOMINAL_HITMAP_URL, timeout=30) as resp,
-                            fits.open(io.BytesIO(resp.read())) as hdul,
-                        ):
-                            so_nominal_nhits = hp.read_map(hdul)
-                    except URLError:
-                        logger.error("Nominal hitmap download failed")
+                        logger.debug(f"Fetching nominal hit map from {SO_NOMINAL_HITMAP_URL}")
+                        path = download_file(SO_NOMINAL_HITMAP_URL, cache=True, timeout=30)
+                    except OSError as e:  # URLError, HTTPError and timeouts are all OSError
+                        logger.error(f"Nominal hitmap download failed: {e}")
                         logger.error("Exiting mask_handler without creating a mask")
-                        sys.exit()
+                        sys.exit(1)
+                    so_nominal_nhits = hp.read_map(path)
                 so_nominal_nhits = hp.ud_grade(so_nominal_nhits, nside, power=-2)
             nhits_maps.append(so_nominal_nhits)
         else:
-            nhits_maps.append(
-                hp.ud_grade(hp.read_map(hitmapname, field=0), nside_out=nside, power=-2)
-            )
+            nhits_maps.append(hp.ud_grade(hp.read_map(name, field=0), nside_out=nside, power=-2))
     return np.array(nhits_maps, dtype=np.float64)
 
 
