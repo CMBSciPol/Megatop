@@ -23,7 +23,9 @@ Each job writes its log to `<output_dirs.root>/logs/`, e.g. `logs/compsep_0042.l
 
 ## Parallelism and clusters
 
-Per-simulation jobs use one core each; global steps (mask, binning, noise covariance) and real-data steps use all cores given by `--cores`.
+Each step reserves a fixed number of threads (1 to 4, set in the Snakefile from benchmarks), and Snakemake runs as many jobs in parallel as fit in `--cores`.
+Override them for a run with `--set-threads`, e.g. `--set-threads compsep=4 noisespectra=8`; steps declared per map set are named `<step>_<map_set>`, e.g. `mock_signal_SO_f093`.
+Each job's wall time, peak memory and CPU load are written to `<output_dirs.root>/benchmarks/`.
 On a SLURM allocation:
 
 ```bash
@@ -90,4 +92,4 @@ Snakemake's `--config key=value` is not suited to this: it only sets top-level k
 ## Real data
 
 Set `map_sim_pars.n_sim: 0` to analyse the maps on disk instead of simulations (see `external_sky_map` in the map set configuration).
-The analysis steps then run once, on all cores; noise simulations are still generated for the noise covariance and noise spectra.
+The analysis steps then run once; noise simulations are still generated for the noise covariance and noise spectra.

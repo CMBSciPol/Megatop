@@ -14,7 +14,6 @@ Overrides (later files win), reruns and more: docs/getting_started/snakemake.md
 
 import hashlib
 import json
-import os
 from functools import partial
 
 from megatop import Config, DataManager
@@ -36,6 +35,7 @@ N_SKY = megatop_config.map_sim_pars.n_sim
 SKY_IDS = list(range(N_SKY)) if N_SKY > 0 else [None]  # None: real data
 SIM = "{sim}"
 LOGS = manager.path_to_output / "logs"
+BENCHMARKS = manager.path_to_output / "benchmarks"
 
 
 def _config_hash(**exclude):
@@ -70,12 +70,16 @@ rule all:
 
 
 # ── Rule factories ────────────────────────────────────────────────────────────
-def step(name, cli, inputs, outputs, per_sim=False, map_set=None, index_inputs=False):
+def step(
+    name, cli, inputs, outputs, per_sim=False, map_set=None, index_inputs=False, threads=1
+):
     """Declare a pipeline step running `cli --config CONFIG_PATH [--sim i] [--map-set m]`.
 
     With `per_sim`, this is one wildcard rule over realisations: `inputs` and `outputs` are called
     with the `"{sim}"` pattern (`inputs` with each matched index instead if `index_inputs`).
-    Otherwise they are called without arguments and the step gets all cores (global or real data).
+    Otherwise they are called without arguments (global or real data).
+    `threads` defaults come from benchmarks at nside 256 (past it, steps barely speed up);
+    override per run with `--set-threads`.
     """
     suffix, args = "", ""
     if map_set is not None:
@@ -88,15 +92,16 @@ def step(name, cli, inputs, outputs, per_sim=False, map_set=None, index_inputs=F
     else:
         rule_input = inputs()
         rule_output = outputs()
-    log_name = f"{name}{'_{sim}' if per_sim else ''}{suffix}.log"
+    job_name = f"{name}{'_{sim}' if per_sim else ''}{suffix}"
 
     rule:
         name: name + suffix
         input: rule_input
         output: rule_output
-        log: LOGS / log_name
+        log: LOGS / f"{job_name}.log"
+        benchmark: BENCHMARKS / f"{job_name}.tsv"
         params: config=CONFIG_PATH, config_hash=HASH_RUN
-        threads: 1 if per_sim else os.cpu_count()  # Snakemake caps this at --cores
+        threads: threads
         shell: f"{cli} --config {{params.config}}{args} > {{log}} 2>&1"
 
 
@@ -116,7 +121,7 @@ def plot(name, inputs, sentinel, cli=None):
 
 # ── Global steps ──────────────────────────────────────────────────────────────
 step("mask_handler", "megatop-mask-run", manager.inputs_mask, manager.outputs_mask)
-step("binner", "megatop-binning-run", manager.inputs_binner, manager.outputs_binner)
+step("binner", "megatop-binning-run", manager.inputs_binner, manager.outputs_binner, threads=2)
 step("noisecov", "megatop-noisecov-run", manager.inputs_noisecov, manager.outputs_noisecov)
 
 # ── Simulations ───────────────────────────────────────────────────────────────
@@ -138,6 +143,7 @@ for _ms in megatop_config.map_sets:
             manager.inputs_mock_signal,
             manager.outputs_mock_signal,
             per_sim=True,
+            threads=2,
             map_set=_ms.name,
         )
 
@@ -147,6 +153,7 @@ step(
     manager.inputs_noise_preproc,
     manager.outputs_noise_preproc,
     per_sim=True,
+    threads=2,
 )
 
 # Every noisespectra job reads all noise realisations. Depending on them directly makes
@@ -169,6 +176,9 @@ def inputs_noisespectra(id_sim=None):
 
 
 # ── Per-sky-realisation steps (or once on real data if n_sim == 0) ────────────
+# Threads from benchmarks. compsep stays at 1: with more, its minimizer takes more iterations
+# (the gradient is roundoff noise at `eps: 1e-12`), so it runs slower, not faster.
+_THREADS = {"preproc": 2, "map2cl": 2, "noisespectra": 4}
 for _name, _cli, _inputs, _outputs in [
     ("preproc", "megatop-preproc-run", manager.inputs_preproc, manager.outputs_preproc),
     ("compsep", "megatop-compsep-run", manager.inputs_compsep, manager.outputs_compsep),
@@ -184,6 +194,7 @@ for _name, _cli, _inputs, _outputs in [
         per_sim=N_SKY > 0,
         # external sky-map templates may format `id_sim` (e.g. `{id_sim:04d}`): needs the integer
         index_inputs=_name == "preproc",
+        threads=_THREADS.get(_name, 1),
     )
 
 # ── Plots ─────────────────────────────────────────────────────────────────────
