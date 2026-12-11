@@ -26,19 +26,11 @@ This will allow you to test the pipeline and see the main steps. **This is howev
 
 ### Option A — Snakemake (recommended)
 
-Snakemake is an optional dependency, installed via `pip install megatop[snake]`. It handles step ordering, parallelism, and skips steps whose outputs already exist.
+See [Running with Snakemake](snakemake.md) for parallel runs, reruns and config overrides.
 
 ```bash
-snakemake --cores 4 --configfile paramfiles/default_config.yaml
+snakemake plots --cores 4 --configfile paramfiles/default_config.yaml
 ```
-
-To preview which steps will run without executing them:
-
-```bash
-snakemake --cores 4 --configfile paramfiles/default_config.yaml --dry-run
-```
-
-On a SLURM allocation, replace `4` with `$SLURM_CPUS_PER_TASK`.
 
 ### Option B — Bash script (legacy)
 

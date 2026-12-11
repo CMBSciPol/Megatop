@@ -1,433 +1,275 @@
 """
 Snakemake workflow for the Megatop CMB analysis pipeline.
 
+Pipeline:
+    mask_handler, binner                                   global
+    mock_noise, mock_signal                                per sim and per map set
+    noise_preproc -> noisecov                              per noise sim, then global
+    preproc -> compsep -> {map2cl, noisespectra} -> cl2r   per sky sim (once on real data)
+
+Each step is one `step(...)` call below, in this order. To add one, declare its inputs and
+outputs in `DataManager` and add a call; give it `threads` if it speeds up with more cores.
+
 Usage (local):
     snakemake --cores 4 --configfile paramfiles/e2e_check.yaml
     snakemake --cores 4 --configfile paramfiles/e2e_check.yaml --dry-run
+    snakemake plots --cores 4 --configfile paramfiles/e2e_check.yaml
 
 Usage (on a SLURM allocation):
     snakemake --cores $SLURM_CPUS_PER_TASK --configfile paramfiles/e2e_check.yaml
+
+Overrides (later files win), reruns and more: docs/getting_started/snakemake.md
 """
 
-from itertools import product
-from pathlib import Path
-
-# ── Load megatop config ───────────────────────────────────────────────────────
-# Pass the config path at invocation: --configfile path/to/config.yaml
-MEGATOP_CONFIG = Path(workflow.configfiles[0])
+import hashlib
+import json
+from functools import partial
 
 from megatop import Config, DataManager
 
-mt = Config.load_yaml(MEGATOP_CONFIG)
-manager = DataManager(mt)
+if not workflow.configfiles:
+    raise ValueError("Pass the megatop config: snakemake --configfile path/to/config.yaml")
 
-N_SKY = mt.map_sim_pars.n_sim
-N_NOISE = mt.noise_sim_pars.n_sim
-MAP_SETS = [ms.name for ms in mt.map_sets]
-MAP_SET_CONFIGS = {ms.name: ms for ms in mt.map_sets}
+# `config` is Snakemake's merge of all --configfile files (later ones override earlier ones).
+# Jobs read the merged result, saved once per output directory.
+megatop_config = Config.model_validate(config)
+manager = DataManager(megatop_config)
+CONFIG_PATH = manager.path_to_output / "config_resolved.yaml"
+_tmp = CONFIG_PATH.with_suffix(".tmp.yaml")
+megatop_config.dump_yaml(_tmp)
+_tmp.replace(CONFIG_PATH)  # atomic: running jobs never see a partial file
+assert Config.load_yaml(CONFIG_PATH) == megatop_config, "resolved config does not round-trip"
+
+N_SKY = megatop_config.map_sim_pars.n_sim
+SKY_IDS = list(range(N_SKY)) if N_SKY > 0 else [None]  # None: real data
+SIM = "{sim}"
+LOGS = manager.path_to_output / "logs"
+BENCHMARKS = manager.path_to_output / "benchmarks"
 
 
-# ── Helper ────────────────────────────────────────────────────────────────────
-def S(*path_lists):
-    """Flatten DataManager Path lists to strings for Snakemake."""
-    return [str(p) for lst in path_lists for p in lst]
+def _config_hash(**exclude):
+    dump = megatop_config.model_dump(mode="json", exclude=exclude)
+    return hashlib.sha256(json.dumps(dump, sort_keys=True).encode()).hexdigest()[:16]
 
 
-# ── Target ────────────────────────────────────────────────────────────────────
+# Snakemake reruns a job whose params changed: these hashes make config edits invalidate outputs.
+# n_sim is left out so adding realisations does not rerun existing ones (steps that aggregate over
+# realisations still rerun, as their list of inputs changes).
+_N_SIM = {"map_sim_pars": {"n_sim"}, "noise_sim_pars": {"n_sim"}}
+HASH_RUN = _config_hash(plot_pars=True, **_N_SIM)
+HASH_PLOT = _config_hash(**_N_SIM)
+
+
+wildcard_constraints:
+    sim=r"\d{4}",
+
+
+def per_sky(outputs):
+    """Outputs of a per-sky-realisation step, for all realisations."""
+    return [p for i in SKY_IDS for p in outputs(i)]
+
+
+# ── Targets ───────────────────────────────────────────────────────────────────
+PLOTS = []  # sentinels, filled by `plot()`; `rule plots` is declared last
+
+
 rule all:
     input:
-        S(*[manager.outputs_cl2r(i) for i in range(N_SKY)])
-        if N_SKY > 0
-        else S(manager.outputs_cl2r(None)),
+        per_sky(manager.outputs_cl2r),
 
 
-# ── Global steps (no id_sim) ──────────────────────────────────────────────────
-LOGS = manager.path_to_output / "logs"
+# ── Rule factories ────────────────────────────────────────────────────────────
+def step(
+    name, cli, inputs, outputs, per_sim=False, map_set=None, index_inputs=False, threads=1
+):
+    """Declare a pipeline step running `cli --config CONFIG_PATH [--sim i] [--map-set m]`.
+
+    With `per_sim`, this is one wildcard rule over realisations: `inputs` and `outputs` are called
+    with the `"{sim}"` pattern (`inputs` with each matched index instead if `index_inputs`).
+    Otherwise they are called without arguments (global or real data).
+    `threads` can be overridden per run with `--set-threads <rule>=<n>`.
+    """
+    suffix, cli_args = "", ""
+    if map_set is not None:
+        outputs = partial(outputs, map_set=map_set)
+        suffix, cli_args = f"_{map_set}", f" --map-set {map_set}"
+
+    if per_sim:
+        rule_input = (lambda w: inputs(int(w.sim))) if index_inputs else inputs(SIM)
+        rule_output = outputs(SIM)
+        cli_args = " --sim {wildcards.sim}" + cli_args
+        job_name = f"{name}_{{sim}}{suffix}"  # e.g. mock_noise_{sim}_SO_f093
+    else:
+        rule_input = inputs()
+        rule_output = outputs()
+        job_name = name + suffix
+
+    rule:
+        name: name + suffix
+        input: rule_input
+        output: rule_output
+        log: LOGS / f"{job_name}.log"
+        benchmark: BENCHMARKS / f"{job_name}.tsv"
+        params: config=CONFIG_PATH, config_hash=HASH_RUN
+        threads: threads
+        shell: f"{cli} --config {{params.config}}{cli_args} > {{log}} 2>&1"
 
 
-rule mask_handler:
+def plot(name, inputs, sentinel, cli=None):
+    """Declare a plotter. Outputs are touch-sentinels: some plot filenames are config-dependent and
+    nothing downstream reads them. `inputs` must cover every file the plotter reads."""
+    PLOTS.append(sentinel)
+
+    rule:
+        name: f"plot_{name}"
+        input: inputs
+        output: touch(sentinel)
+        log: LOGS / f"plot_{name}.log"
+        params: config=CONFIG_PATH, config_hash=HASH_PLOT
+        shell: f"{cli or f'megatop-{name}-plot'} --config {{params.config}} > {{log}} 2>&1"
+
+
+# ── Pipeline steps ────────────────────────────────────────────────────────────
+# `threads` values come from benchmarks at nside 256: past them, steps barely speed up.
+SIMULATED_SKY = N_SKY > 0  # otherwise per-sky steps run once on the real data
+
+step("mask_handler", "megatop-mask-run", manager.inputs_mask, manager.outputs_mask)
+step("binner", "megatop-binning-run", manager.inputs_binner, manager.outputs_binner, threads=2)
+
+# Map sets with `external_sky_map` are read from disk (see ExternalSkyMapConfig): no mock_signal
+# rule for them, preproc reads the external file directly.
+for _ms in megatop_config.map_sets:
+    step(
+        "mock_noise",
+        "megatop-mock-noise-run",
+        manager.inputs_mock_noise,
+        manager.outputs_mock_noise,
+        per_sim=True,
+        map_set=_ms.name,
+    )
+    if SIMULATED_SKY and _ms.external_sky_map is None:
+        step(
+            "mock_signal",
+            "megatop-mock-signal-run",
+            manager.inputs_mock_signal,
+            manager.outputs_mock_signal,
+            per_sim=True,
+            map_set=_ms.name,
+            threads=2,
+        )
+
+step(
+    "noise_preproc",
+    "megatop-noise-preproc-run",
+    manager.inputs_noise_preproc,
+    manager.outputs_noise_preproc,
+    per_sim=True,
+    threads=2,
+)
+step("noisecov", "megatop-noisecov-run", manager.inputs_noisecov, manager.outputs_noisecov)
+
+step(
+    "preproc",
+    "megatop-preproc-run",
+    manager.inputs_preproc,
+    manager.outputs_preproc,
+    per_sim=SIMULATED_SKY,
+    # external sky-map templates may format `id_sim` (e.g. `{id_sim:04d}`): needs the integer
+    index_inputs=True,
+    threads=2,
+)
+step(
+    "compsep",
+    "megatop-compsep-run",
+    manager.inputs_compsep,
+    manager.outputs_compsep,
+    per_sim=SIMULATED_SKY,
+    # threads do not seem to speed up fgbuster likelihood evaluations
+)
+step(
+    "map2cl",
+    "megatop-map2cl-run",
+    manager.inputs_map2cl,
+    manager.outputs_map2cl,
+    per_sim=SIMULATED_SKY,
+    threads=2,
+)
+
+# Every noisespectra job reads all noise realisations. Depending on them directly makes
+# N_SKY x N_NOISE edges, which dominate DAG building at hundreds of sims: go through one node.
+NOISE_PREPROC_DONE = manager.path_to_covar / ".noise_preproc_done"
+_noise_preproc_outputs = manager.inputs_noisecov()
+
+
+rule noise_preproc_done:
     input:
-        S(manager.inputs_mask())
+        _noise_preproc_outputs,
     output:
-        S(manager.outputs_mask())
-    log:
-        str(LOGS / "mask_handler.log")
-    params:
-        config=MEGATOP_CONFIG
-    shell:
-        "megatop-mask-run --config {params.config} > {log} 2>&1"
+        touch(NOISE_PREPROC_DONE),
 
 
-rule binner:
-    input:
-        S(manager.inputs_binner())
-    output:
-        S(manager.outputs_binner())
-    log:
-        str(LOGS / "binner.log")
-    params:
-        config=MEGATOP_CONFIG
-    shell:
-        "megatop-binning-run --config {params.config} > {log} 2>&1"
+def inputs_noisespectra(id_sim=None):
+    noise = set(_noise_preproc_outputs)
+    inputs = [p for p in manager.inputs_noisespectra(id_sim) if p not in noise]
+    return [*inputs, NOISE_PREPROC_DONE]
 
 
-rule noisecov:
-    input:
-        S(manager.inputs_noisecov())
-    output:
-        S(manager.outputs_noisecov())
-    log:
-        str(LOGS / "noisecov.log")
-    params:
-        config=MEGATOP_CONFIG
-    shell:
-        "megatop-noisecov-run --config {params.config} > {log} 2>&1"
+step(
+    "noisespectra",
+    "megatop-noisespectra-run",
+    inputs_noisespectra,
+    manager.outputs_noisespectra,
+    per_sim=SIMULATED_SKY,
+    threads=4,
+)
+step("cl2r", "megatop-cl2r-run", manager.inputs_cl2r, manager.outputs_cl2r, per_sim=SIMULATED_SKY)
 
+# ── Plots ─────────────────────────────────────────────────────────────────────
+# Single-realisation plotters use the first sky realisation (or the real data).
+_first = SKY_IDS[0]
+_mask = manager.outputs_mask()
+_binner = manager.outputs_binner()
 
-# ── Per-noise-sim rules ───────────────────────────────────────────────────────
-for _i, _ms in product(range(N_NOISE), MAP_SETS):
-
-    rule:
-        name: f"mock_noise_{_i:04d}_{_ms}"
-        input:
-            S(manager.inputs_mock_noise(_i))
-        output:
-            S(manager.outputs_mock_noise(_i, map_set=_ms))
-        log:
-            str(LOGS / f"mock_noise_{_i:04d}_{_ms}.log")
-        params:
-            config=MEGATOP_CONFIG,
-            sim=_i,
-            map_set=_ms,
-        shell:
-            "megatop-mock-noise-run --config {params.config} --sim {params.sim} --map-set {params.map_set} > {log} 2>&1"
-
-for _i in range(N_NOISE):
-
-    rule:
-        name: f"noise_preproc_{_i:04d}"
-        input:
-            S(manager.inputs_noise_preproc(_i))
-        output:
-            S(manager.outputs_noise_preproc(_i))
-        log:
-            str(LOGS / f"noise_preproc_{_i:04d}.log")
-        params:
-            config=MEGATOP_CONFIG,
-            sim=_i,
-        shell:
-            "megatop-noise-preproc-run --config {params.config} --sim {params.sim} > {log} 2>&1"
-
-
-# ── Per-sky-sim rules ─────────────────────────────────────────────────────────
-# map_sets with `external_sky_map` set are read from disk (see ExternalSkyMapConfig);
-# no mock_signal rule is generated for them, so preproc reads the external file directly.
-for _i, _ms in product(range(N_SKY), MAP_SETS):
-    if MAP_SET_CONFIGS[_ms].external_sky_map is not None:
-        continue
-
-    rule:
-        name: f"mock_signal_{_i:04d}_{_ms}"
-        input:
-            S(manager.inputs_mock_signal(_i))
-        output:
-            S(manager.outputs_mock_signal(_i, map_set=_ms))
-        log:
-            str(LOGS / f"mock_signal_{_i:04d}_{_ms}.log")
-        params:
-            config=MEGATOP_CONFIG,
-            sim=_i,
-            map_set=_ms,
-        shell:
-            "megatop-mock-signal-run --config {params.config} --sim {params.sim} --map-set {params.map_set} > {log} 2>&1"
-
-for _i in range(N_SKY):
-
-    rule:
-        name: f"preproc_{_i:04d}"
-        input:
-            S(manager.inputs_preproc(_i))
-        output:
-            S(manager.outputs_preproc(_i))
-        log:
-            str(LOGS / f"preproc_{_i:04d}.log")
-        params:
-            config=MEGATOP_CONFIG,
-            sim=_i,
-        shell:
-            "megatop-preproc-run --config {params.config} --sim {params.sim} > {log} 2>&1"
-
-    rule:
-        name: f"compsep_{_i:04d}"
-        input:
-            S(manager.inputs_compsep(_i))
-        output:
-            S(manager.outputs_compsep(_i))
-        log:
-            str(LOGS / f"compsep_{_i:04d}.log")
-        params:
-            config=MEGATOP_CONFIG,
-            sim=_i,
-        shell:
-            "megatop-compsep-run --config {params.config} --sim {params.sim} > {log} 2>&1"
-
-    rule:
-        name: f"map2cl_{_i:04d}"
-        input:
-            S(manager.inputs_map2cl(_i))
-        output:
-            S(manager.outputs_map2cl(_i))
-        log:
-            str(LOGS / f"map2cl_{_i:04d}.log")
-        params:
-            config=MEGATOP_CONFIG,
-            sim=_i,
-        shell:
-            "megatop-map2cl-run --config {params.config} --sim {params.sim} > {log} 2>&1"
-
-    rule:
-        name: f"noisespectra_{_i:04d}"
-        input:
-            S(manager.inputs_noisespectra(_i))
-        output:
-            S(manager.outputs_noisespectra(_i))
-        log:
-            str(LOGS / f"noisespectra_{_i:04d}.log")
-        params:
-            config=MEGATOP_CONFIG,
-            sim=_i,
-        shell:
-            "megatop-noisespectra-run --config {params.config} --sim {params.sim} > {log} 2>&1"
-
-    rule:
-        name: f"cl2r_{_i:04d}"
-        input:
-            S(manager.inputs_cl2r(_i))
-        output:
-            S(manager.outputs_cl2r(_i))
-        log:
-            str(LOGS / f"cl2r_{_i:04d}.log")
-        params:
-            config=MEGATOP_CONFIG,
-            sim=_i,
-        shell:
-            "megatop-cl2r-run --config {params.config} --sim {params.sim} > {log} 2>&1"
-
-
-# ── Real-data rules (N_SKY == 0) ──────────────────────────────────────────────
-if N_SKY == 0:
-
-    rule:
-        name: "preproc_real"
-        input:
-            S(manager.inputs_preproc(None))
-        output:
-            S(manager.outputs_preproc(None))
-        log:
-            str(LOGS / "preproc_real.log")
-        params:
-            config=MEGATOP_CONFIG
-        shell:
-            "megatop-preproc-run --config {params.config} > {log} 2>&1"
-
-    rule:
-        name: "compsep_real"
-        input:
-            S(manager.inputs_compsep(None))
-        output:
-            S(manager.outputs_compsep(None))
-        log:
-            str(LOGS / "compsep_real.log")
-        params:
-            config=MEGATOP_CONFIG
-        shell:
-            "megatop-compsep-run --config {params.config} > {log} 2>&1"
-
-    rule:
-        name: "map2cl_real"
-        input:
-            S(manager.inputs_map2cl(None))
-        output:
-            S(manager.outputs_map2cl(None))
-        log:
-            str(LOGS / "map2cl_real.log")
-        params:
-            config=MEGATOP_CONFIG
-        shell:
-            "megatop-map2cl-run --config {params.config} > {log} 2>&1"
-
-    rule:
-        name: "noisespectra_real"
-        input:
-            S(manager.inputs_noisespectra(None))
-        output:
-            S(manager.outputs_noisespectra(None))
-        log:
-            str(LOGS / "noisespectra_real.log")
-        params:
-            config=MEGATOP_CONFIG
-        shell:
-            "megatop-noisespectra-run --config {params.config} > {log} 2>&1"
-
-    rule:
-        name: "cl2r_real"
-        input:
-            S(manager.inputs_cl2r(None))
-        output:
-            S(manager.outputs_cl2r(None))
-        log:
-            str(LOGS / "cl2r_real.log")
-        params:
-            config=MEGATOP_CONFIG
-        shell:
-            "megatop-cl2r-run --config {params.config} > {log} 2>&1"
-
-
-# ── Plot rules ────────────────────────────────────────────────────────────────
-# All plotters take only --config; per-sim plotters internally use sim 0 (or
-# None for real data).  Outputs are touch-sentinels because some filenames are
-# config-conditional and nothing in the pipeline reads plot files.
-
-_id_repr = 0 if N_SKY > 0 else None
-
-_all_cl2r = (
-    S(*[manager.outputs_cl2r(i) for i in range(N_SKY)])
-    if N_SKY > 0
-    else S(manager.outputs_cl2r(None))
+plot("mask", _mask, manager.path_to_masks_plots / ".done")
+plot(
+    "mock",
+    [*_binner, *_mask, *manager.get_maps_filenames(_first)],
+    manager.path_to_mock_plots / ".done",
+)
+plot(
+    "noisecov",
+    [*manager.outputs_noisecov(), *_binner, *_mask],
+    manager.path_to_covar_plots / ".done",
+)
+plot(
+    "preproc",
+    [*manager.outputs_preproc(_first), *_mask],
+    manager.path_to_preproc_plots / ".done",
+)
+plot(
+    "compsep",
+    [*per_sky(manager.outputs_compsep), *_mask],
+    manager.path_to_components_plots / ".done",
+)
+plot(
+    "map2cl",
+    [*manager.outputs_map2cl(_first), *_binner],
+    manager.path_to_spectra_plots / ".done_map2cl",
+)
+plot(
+    "noisespectra",
+    [*per_sky(manager.outputs_noisespectra), *per_sky(manager.outputs_map2cl)],
+    manager.path_to_spectra_plots / ".done_noisespectra",
+)
+plot("cl2r", per_sky(manager.outputs_cl2r), manager.path_to_mcmc_plots / ".done_cl2r")
+plot(
+    "mcmc",
+    [*per_sky(manager.outputs_cl2r), *per_sky(manager.outputs_noisespectra)],
+    manager.path_to_mcmc_plots / ".done_mcmc",
+    cli="megatop-cl2r_mcmc-plot",
 )
 
 
 rule plots:
     input:
-        str(manager.path_to_masks_plots / ".done"),
-        str(manager.path_to_mock_plots / ".done"),
-        str(manager.path_to_covar_plots / ".done"),
-        str(manager.path_to_preproc_plots / ".done"),
-        str(manager.path_to_components_plots / ".done"),
-        str(manager.path_to_spectra_plots / ".done_map2cl"),
-        str(manager.path_to_spectra_plots / ".done_noisespectra"),
-        str(manager.path_to_mcmc_plots / ".done_cl2r"),
-        str(manager.path_to_mcmc_plots / ".done_mcmc"),
-
-
-rule plot_mask:
-    input:
-        S(manager.outputs_mask())
-    output:
-        touch(str(manager.path_to_masks_plots / ".done"))
-    log:
-        str(LOGS / "plot_mask.log")
-    params:
-        config=MEGATOP_CONFIG
-    shell:
-        "megatop-mask-plot --config {params.config} > {log} 2>&1"
-
-
-rule plot_mock:
-    input:
-        S(manager.outputs_binner(), manager.outputs_mask(),
-          *[manager.outputs_mock_signal(0, map_set=ms) for ms in MAP_SETS])
-        if N_SKY > 0
-        else S(manager.outputs_binner(), manager.outputs_mask())
-    output:
-        touch(str(manager.path_to_mock_plots / ".done"))
-    log:
-        str(LOGS / "plot_mock.log")
-    params:
-        config=MEGATOP_CONFIG
-    shell:
-        "megatop-mock-plot --config {params.config} > {log} 2>&1"
-
-
-rule plot_noisecov:
-    input:
-        S(manager.outputs_noisecov())
-    output:
-        touch(str(manager.path_to_covar_plots / ".done"))
-    log:
-        str(LOGS / "plot_noisecov.log")
-    params:
-        config=MEGATOP_CONFIG
-    shell:
-        "megatop-noisecov-plot --config {params.config} > {log} 2>&1"
-
-
-rule plot_preproc:
-    input:
-        S(manager.outputs_preproc(_id_repr))
-    output:
-        touch(str(manager.path_to_preproc_plots / ".done"))
-    log:
-        str(LOGS / "plot_preproc.log")
-    params:
-        config=MEGATOP_CONFIG
-    shell:
-        "megatop-preproc-plot --config {params.config} > {log} 2>&1"
-
-
-rule plot_compsep:
-    input:
-        S(manager.outputs_compsep(_id_repr))
-    output:
-        touch(str(manager.path_to_components_plots / ".done"))
-    log:
-        str(LOGS / "plot_compsep.log")
-    params:
-        config=MEGATOP_CONFIG
-    shell:
-        "megatop-compsep-plot --config {params.config} > {log} 2>&1"
-
-
-rule plot_map2cl:
-    input:
-        S(manager.outputs_map2cl(_id_repr))
-    output:
-        touch(str(manager.path_to_spectra_plots / ".done_map2cl"))
-    log:
-        str(LOGS / "plot_map2cl.log")
-    params:
-        config=MEGATOP_CONFIG
-    shell:
-        "megatop-map2cl-plot --config {params.config} > {log} 2>&1"
-
-
-rule plot_noisespectra:
-    input:
-        S(*[manager.outputs_noisespectra(i) for i in range(N_SKY)],
-          *[manager.outputs_map2cl(i) for i in range(N_SKY)])
-        if N_SKY > 0
-        else S(manager.outputs_noisespectra(None), manager.outputs_map2cl(None))
-    output:
-        touch(str(manager.path_to_spectra_plots / ".done_noisespectra"))
-    log:
-        str(LOGS / "plot_noisespectra.log")
-    params:
-        config=MEGATOP_CONFIG
-    shell:
-        "megatop-noisespectra-plot --config {params.config} > {log} 2>&1"
-
-
-rule plot_cl2r:
-    input:
-        _all_cl2r
-    output:
-        touch(str(manager.path_to_mcmc_plots / ".done_cl2r"))
-    log:
-        str(LOGS / "plot_cl2r.log")
-    params:
-        config=MEGATOP_CONFIG
-    shell:
-        "megatop-cl2r-plot --configs {params.config} > {log} 2>&1"
-
-
-rule plot_mcmc:
-    input:
-        _all_cl2r
-    output:
-        touch(str(manager.path_to_mcmc_plots / ".done_mcmc"))
-    log:
-        str(LOGS / "plot_mcmc.log")
-    params:
-        config=MEGATOP_CONFIG
-    shell:
-        "megatop-cl2r_mcmc-plot --config {params.config} > {log} 2>&1"
+        PLOTS,

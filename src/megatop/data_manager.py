@@ -1,11 +1,19 @@
 from pathlib import Path
 
-from .config import Config
+from .config import Config, MapSetConfig
 from .utils import logger
 
 __all__ = [
     "DataManager",
 ]
+
+
+def _sim_tag(id_sim: int | str) -> str:
+    """Directory/suffix tag of a realisation: the zero-padded index.
+
+    A `str` is returned as is, so that a Snakemake wildcard such as `"{sim}"` yields path patterns.
+    """
+    return id_sim if isinstance(id_sim, str) else f"{id_sim:04d}"
 
 
 class DataManager:
@@ -34,7 +42,7 @@ class DataManager:
         return self._config.data_dirs.root / self._config.data_dirs.maps
 
     def get_path_to_maps_sub(self, id_sim: int) -> Path:
-        return self.path_to_maps / f"{id_sim:04d}"
+        return self.path_to_maps / _sim_tag(id_sim)
 
     @property
     def path_to_beams(self) -> Path:
@@ -178,27 +186,26 @@ class DataManager:
         Map sets with `external_sky_map` set are read from that location instead, bypassing the
         mocker.
         """
-        dest = self.get_path_to_maps_sub(id_sim) if id_sim is not None else self.path_to_maps
-        names = []
-        for map_set in self._config.map_sets:
-            ext = map_set.external_sky_map
-            if ext is not None:
-                fmt_kwargs = {"freq_tag": map_set.freq_tag, "exp_tag": map_set.exp_tag}
-                if id_sim is not None:
-                    fmt_kwargs["id_sim"] = id_sim
-                try:
-                    resolved = ext.filename_template.format(**fmt_kwargs)
-                except KeyError as e:
-                    msg = (
-                        f"external_sky_map.filename_template for map set '{map_set.name}' "
-                        f"references {e}, which is not available here (id_sim="
-                        f"{id_sim!r}). Drop `{{id_sim}}` from the template for real-data runs."
-                    )
-                    raise ValueError(msg) from e
-                names.append(ext.root / resolved)
-            else:
-                names.append((dest / map_set.map_filename).with_suffix(".fits"))
-        return names
+        return [self._map_filename(map_set, id_sim) for map_set in self._config.map_sets]
+
+    def _map_filename(self, map_set: MapSetConfig, id_sim: int | str | None) -> Path:
+        ext = map_set.external_sky_map
+        if ext is None:
+            dest = self.get_path_to_maps_sub(id_sim) if id_sim is not None else self.path_to_maps
+            return (dest / map_set.map_filename).with_suffix(".fits")
+        fmt_kwargs = {"freq_tag": map_set.freq_tag, "exp_tag": map_set.exp_tag}
+        if id_sim is not None:
+            fmt_kwargs["id_sim"] = id_sim
+        try:
+            resolved = ext.filename_template.format(**fmt_kwargs)
+        except KeyError as e:
+            msg = (
+                f"external_sky_map.filename_template for map set '{map_set.name}' "
+                f"references {e}, which is not available here (id_sim="
+                f"{id_sim!r}). Drop `{{id_sim}}` from the template for real-data runs."
+            )
+            raise ValueError(msg) from e
+        return ext.root / resolved
 
     def get_obsmat_filenames(self) -> list[Path | None]:
         """Get the list of filenames for the observation matrices."""
@@ -340,7 +347,7 @@ class DataManager:
     def get_path_to_preprocessed_maps(self, id_sim: int | None = None) -> Path:
         fname = "freq_maps_preprocessed"
         if id_sim is not None:
-            fname = self.path_to_preproc / f"{id_sim:04d}" / fname
+            fname = self.path_to_preproc / _sim_tag(id_sim) / fname
         else:
             fname = self.path_to_preproc / fname
         return fname.with_suffix(".npy")
@@ -348,7 +355,7 @@ class DataManager:
     def get_path_to_preprocessed_alms(self, id_sim: int | None = None) -> Path:
         fname = "freq_alms_preprocessed"
         if id_sim is not None:
-            fname = self.path_to_preproc / f"{id_sim:04d}" / fname
+            fname = self.path_to_preproc / _sim_tag(id_sim) / fname
         else:
             fname = self.path_to_preproc / fname
         return fname.with_suffix(".npy")
@@ -356,20 +363,20 @@ class DataManager:
     def get_path_to_preprocessed_noise_maps(self, id_sim: int | None = None) -> Path:
         fname = "noise_maps_preprocessed"
         if id_sim is not None:
-            fname += f"_{id_sim:04d}"
+            fname += f"_{_sim_tag(id_sim)}"
         fname = self.path_to_covar / fname
         return fname.with_suffix(".npy")
 
     def get_path_to_noise_maps_sub(self, id_sim: int) -> Path:
-        return self.path_to_noise_maps / f"{id_sim:04d}"
+        return self.path_to_noise_maps / _sim_tag(id_sim)
 
     def get_path_to_TF_sims_sub(self, id_sim: int) -> Path:
         """Get the path to the subdirectory for the TF estimation maps."""
-        return self.path_to_TF_sims_maps / f"{id_sim:04d}"
+        return self.path_to_TF_sims_maps / _sim_tag(id_sim)
 
     def get_path_to_components(self, id_sim: int | None = None) -> Path:
         if id_sim is not None:
-            return self.path_to_output / self._config.output_dirs.components / f"{id_sim:04d}"
+            return self.path_to_output / self._config.output_dirs.components / _sim_tag(id_sim)
         return self.path_to_output / self._config.output_dirs.components
 
     def get_path_to_components_maps(self, id_sim: int | None = None) -> Path:
@@ -386,7 +393,7 @@ class DataManager:
 
     def get_path_to_spectra(self, id_sim: int | None = None) -> Path:
         if id_sim is not None:
-            return self.path_to_output / self._config.output_dirs.spectra / f"{id_sim:04d}"
+            return self.path_to_output / self._config.output_dirs.spectra / _sim_tag(id_sim)
         return self.path_to_output / self._config.output_dirs.spectra
 
     def get_path_to_spectra_cross_components(self, id_sim: int | None = None) -> Path:
@@ -399,7 +406,7 @@ class DataManager:
 
     def get_path_to_noise_spectra(self, id_sim: int | None = None) -> Path:
         if id_sim is not None:
-            return self.path_to_output / self._config.output_dirs.noise_spectra / f"{id_sim:04d}"
+            return self.path_to_output / self._config.output_dirs.noise_spectra / _sim_tag(id_sim)
         return self.path_to_output / self._config.output_dirs.noise_spectra
 
     def get_path_to_noise_spectra_cross_components(self, id_sim: int | None = None) -> Path:
@@ -408,7 +415,7 @@ class DataManager:
 
     def get_path_to_mcmc(self, id_sim: int | None = None) -> Path:
         if id_sim is not None:
-            return self.path_to_output / self._config.output_dirs.mcmc / f"{id_sim:04d}"
+            return self.path_to_output / self._config.output_dirs.mcmc / _sim_tag(id_sim)
         return self.path_to_output / self._config.output_dirs.mcmc
 
     def get_path_to_mcmc_chains(self, id_sim: int | None = None) -> Path:
@@ -433,13 +440,13 @@ class DataManager:
     def get_path_to_nl_noisecov_contrib(self, id_sim: int | None = None) -> Path:
         fname = "nl_noisecov_contrib"
         if id_sim is not None:
-            fname += f"_{id_sim:04d}"
+            fname += f"_{_sim_tag(id_sim)}"
         return (self.path_to_covar / fname).with_suffix(".npy")
 
     def get_path_to_nl_noisecov_contrib_unbinned(self, id_sim: int | None = None) -> Path:
         fname = "nl_noisecov_contrib_unbinned"
         if id_sim is not None:
-            fname += f"_{id_sim:04d}"
+            fname += f"_{_sim_tag(id_sim)}"
         return (self.path_to_covar / fname).with_suffix(".npy")
 
     @property
@@ -507,11 +514,13 @@ class DataManager:
             inputs.extend(p for p in self.get_obsmat_filenames() if p is not None)
         return inputs
 
-    def outputs_mock_signal(self, id_sim: int, map_set: str | None = None) -> list[Path]:
-        files = self.get_maps_filenames(id_sim)
-        if map_set is not None:
-            return [f for ms, f in zip(self._config.map_sets, files) if ms.name == map_set]
-        return files
+    def outputs_mock_signal(self, id_sim: int | str, map_set: str | None = None) -> list[Path]:
+        # filter before building names: an external template must not see a wildcard id_sim
+        return [
+            self._map_filename(ms, id_sim)
+            for ms in self._config.map_sets
+            if map_set is None or ms.name == map_set
+        ]
 
     def inputs_mock_noise(self, id_sim: int) -> list[Path]:
         return [
