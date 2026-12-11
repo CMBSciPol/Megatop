@@ -10,6 +10,7 @@ from pixell import enmap
 import megatop.utils.harmonic as hu
 from megatop.landscapes import AbstractLandscape
 from megatop.utils import mask
+from megatop.utils.beam import gaussian_bl
 from megatop.utils.compsep import set_alm_tozero_above_lmax, set_alm_tozero_below_lmin
 
 from .logger import logger
@@ -51,11 +52,11 @@ def common_beam_and_nside(
 
     freq_maps_out = []
     freq_alms_out = []
-    Bl_gauss_common = hu.gauss_beam(common_beam, lmax, pol=True)
+    Bl_gauss_common = gaussian_bl(common_beam, lmax)
 
     for i_beam, bl in enumerate(frequency_bls):
-        bl_correction_T = Bl_gauss_common[:, 0] / bl[0]
-        bl_correction_P = Bl_gauss_common[:, 1] / bl[1]
+        bl_correction_T = Bl_gauss_common[0] / bl[0]
+        bl_correction_P = Bl_gauss_common[1] / bl[1]
         # spin-2 beams are undefined at ell < 2
         if max(bl_correction_T.max(), bl_correction_P[2:].max()) > 1 + 1e-6:
             logger.warning(
