@@ -3,6 +3,7 @@ import pymaster as nmt
 from pixell import enmap
 
 from megatop.utils import mask, spectra
+from megatop.utils.beam import gaussian_bl
 
 NSIDE = 8
 RNG = np.random.default_rng(0)
@@ -21,7 +22,7 @@ def test_compute_auto_cross_cl_car_fields(car_landscape):
         "CMB": enmap.enmap(RNG.standard_normal((2, *shape[-2:])), wcs),
         "Dust": enmap.enmap(RNG.standard_normal((2, *shape[-2:])), wcs),
     }
-    beam = spectra.gauss_beam_pol(30.0, lmax)
+    beam = gaussian_bl(30.0, lmax)[1]
     nmt_bins = nmt.NmtBin.from_lmax_linear(lmax, 4)
     workspace = spectra.initialize_nmt_workspace(
         nmt_bins=nmt_bins,

@@ -6,11 +6,11 @@ import numpy as np
 
 from megatop import Config, DataManager
 from megatop.utils import Timer, logger
+from megatop.utils.beam import gaussian_bl
 from megatop.utils.binning import load_nmt_binning
 from megatop.utils.mpi import MPISUM, get_world
 from megatop.utils.spectra import (
     compute_auto_cross_cl_from_maps_dict,
-    gauss_beam_pol,
     initialize_nmt_workspace,
     limit_namaster_output,
 )
@@ -21,12 +21,9 @@ def init_workspace(config: Config, manager: DataManager):
     analysis_mask = config.landscape.read_map(manager.path_to_analysis_mask)
     nmt_bins = load_nmt_binning(manager)
 
-    # Getting effective beam TODO: add case for input maps (no preproc)
-    # Preprocessed maps carry the common beam and no pixel window.
-    effective_beam_CMB = gauss_beam_pol(config.pre_proc_pars.common_beam_correction, config.lmax)
-    logger.warning(
-        "We are only using the CMB effective beam in the noise spectra estimation\nIf you want to use the effective beam for the other components, please update the code"
-    )
+    # Effective beam: preprocessed maps (hence all components after compsep) carry the
+    # common beam and no pixel window.
+    effective_beam_CMB = gaussian_bl(config.pre_proc_pars.common_beam_correction, config.lmax)[1]
     # Initializing workspace
     with Timer("init-namaster-workspace"):
         workspace = initialize_nmt_workspace(

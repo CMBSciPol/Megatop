@@ -8,10 +8,11 @@ from scipy.linalg import sqrtm
 
 from megatop import Config, DataManager
 from megatop.utils import Timer, logger
+from megatop.utils.beam import get_bls
 from megatop.utils.binning import load_nmt_binning
 from megatop.utils.mask import apply_binary_mask
 from megatop.utils.mpi import get_world
-from megatop.utils.preproc import alm_common_beam, common_beam_and_nside, read_input_maps
+from megatop.utils.preproc import common_beam_and_nside, masked_alms, read_input_maps
 
 
 def homemade_unbin_cell(binned_cell, nmt_bins):
@@ -44,11 +45,13 @@ def preprocess_map(
     )
 
     use_harmonic = config.parametric_sep_pars.use_harmonic_compsep
-    # Always run, even when beams already match: this is where the pixel window is removed.
+    # Always go through common_beam_and_nside, even when the input beams already match the
+    # common beam: this is where the pixel window is removed, and it also band-limits the maps
+    # to config.lmax and sets the nside, exactly as done for the noise simulations.
     freq_maps_convolved = common_beam_and_nside(
         nside=config.nside,
         common_beam=config.pre_proc_pars.common_beam_correction,
-        frequency_beams=config.beams,
+        frequency_bls=get_bls(config, manager, config.lmax),
         freq_maps=input_maps,
         lmax=config.lmax,
     )
@@ -63,10 +66,8 @@ def preprocess_map(
     logger.info("Using harmonic pipeline for component separation. Pre-processing will output alms")
     analysis_mask = config.landscape.read_map(manager.path_to_analysis_mask)
 
-    freq_alms_convolved = alm_common_beam(
-        common_beam=config.pre_proc_pars.common_beam_correction,
-        frequency_beams=config.beams,
-        freq_maps=np.array(input_maps),
+    freq_alms_convolved = masked_alms(
+        freq_maps=freq_maps_convolved,
         analysis_mask=analysis_mask,
         harmonic_analysis_lmax=config.parametric_sep_pars.harmonic_lmax,
     )

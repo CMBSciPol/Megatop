@@ -10,6 +10,7 @@ from pixell import enmap
 import megatop.utils.harmonic as hu
 from megatop.landscapes import AbstractLandscape
 from megatop.utils import mask
+from megatop.utils.beam import gaussian_bl
 from megatop.utils.compsep import set_alm_tozero_above_lmax, set_alm_tozero_below_lmin
 
 from .logger import logger
@@ -22,7 +23,7 @@ HEALPY_DATA_PATH = os.getenv("HEALPY_LOCAL_DATA", None)
 def common_beam_and_nside(
     nside: int,
     common_beam: float,
-    frequency_beams: list[float],
+    frequency_bls: npt.ArrayLike,
     freq_maps: list[npt.ArrayLike],
     lmax: int,
     output_alms: bool = False,
@@ -51,14 +52,18 @@ def common_beam_and_nside(
 
     freq_maps_out = []
     freq_alms_out = []
-    Bl_gauss_common = hp.gauss_beam(np.radians(common_beam / 60.0), lmax=lmax, pol=True)
+    Bl_gauss_common = gaussian_bl(common_beam, lmax)
 
-    for i_beam, beam in enumerate(frequency_beams):
-        logger.info(f"Input beam FWHM {beam} arcmin -> {common_beam} arcmin")
-        Bl_gauss_fwhm = hp.gauss_beam(np.radians(beam / 60), lmax=lmax, pol=True)
-        bl_correction = Bl_gauss_common / Bl_gauss_fwhm
-        sm_corr_T, sm_corr_P = bl_correction[:, 0], bl_correction[:, 1]
-
+    for i_beam, bl in enumerate(frequency_bls):
+        bl_correction_T = Bl_gauss_common[0] / bl[0]
+        bl_correction_P = Bl_gauss_common[1] / bl[1]
+        # spin-2 beams are undefined at ell < 2
+        if max(bl_correction_T.max(), bl_correction_P[2:].max()) > 1 + 1e-6:
+            logger.warning(
+                f"Common beam ({common_beam} arcmin) is narrower than input beam {i_beam} "
+                "at some ell: the beam correction amplifies those scales"
+            )
+        sm_corr_T, sm_corr_P = bl_correction_T, bl_correction_P
         m = freq_maps[i_beam]
         if is_car:
             m = enmap.apply_window(m, pow=-1)
@@ -123,14 +128,18 @@ def read_input_maps(list_mapnames: list[Path], landscape: AbstractLandscape) -> 
     return freq_maps_input
 
 
-@function_timer("alm_common_beam")
-def alm_common_beam(
-    common_beam: float,
-    frequency_beams: list[float],
-    freq_maps: list[npt.ArrayLike],
+@function_timer("masked_alms")
+def masked_alms(
+    freq_maps: npt.ArrayLike,
     analysis_mask: npt.ArrayLike,
     harmonic_analysis_lmax: int,
 ):
+    """E/B alms of the masked (Q, U) maps, normalized by sqrt(fsky).
+
+    ``freq_maps`` must already be at the common beam and nside (output of
+    ``common_beam_and_nside``), so that the alms carry the same beam and pixel
+    window as the noise spectra and as the beam deconvolved in ``map_to_cler``.
+    """
     data_alms = np.array(
         [
             nmt.NmtField(
@@ -148,21 +157,4 @@ def alm_common_beam(
     )
     fsky = mask.fsky_w2(analysis_mask)  # the analysis mask must be normalized!
     data_alms /= np.sqrt(fsky)
-
-    common_beam_ell = hp.gauss_beam(
-        np.radians(common_beam / 60.0),
-        lmax=harmonic_analysis_lmax,
-        pol=True,
-    )[:, 1]  # E polarization beam; shape (harmonic_analysis_lmax + 1,)
-
-    beam4namaster = np.array(
-        [
-            hp.gauss_beam(np.radians(beam / 60), lmax=harmonic_analysis_lmax, pol=True)[:, 1]
-            / common_beam_ell
-            for beam in frequency_beams
-        ]
-    )
-
-    for f in range(data_alms.shape[0]):
-        hu.almxfl(data_alms[f, :2], 1 / beam4namaster[f], inplace=True)
     return data_alms
