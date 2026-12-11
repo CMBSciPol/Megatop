@@ -26,7 +26,7 @@ This will allow you to test the pipeline and see the main steps. **This is howev
 
 ### Option A — Snakemake (recommended)
 
-Snakemake is an optional dependency (requires Python >= 3.11), installed via `pip install megatop[snake]`. It handles step ordering, parallelism, and skips steps whose outputs already exist.
+Snakemake is an optional dependency, installed via `pip install megatop[snake]`. It handles step ordering, parallelism, and skips steps whose outputs already exist.
 
 ```bash
 snakemake --cores 4 --configfile paramfiles/default_config.yaml

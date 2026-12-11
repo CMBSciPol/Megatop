@@ -21,9 +21,22 @@ description = "A map-based CMB polarization data analysis pipeline"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Astronomy",
+    "Topic :: Scientific/Engineering :: Physics",
+]
 dependencies = [
-    "camb>=1.6.6",
+    "camb>=2.0.0",
     "ducc0>=0.41.0",
     "emcee>=3.1.6",
     "fgbuster @ git+https://github.com/fgbuster/fgbuster.git",
@@ -36,7 +49,8 @@ dependencies = [
     "pymaster>=2.6",
     "pysm3>=3.4.5",
     "pyyaml>=6.0",
-    "scipy<1.18",  # TODO: drop cap when https://github.com/cmbant/CAMB/issues/202 is fixed
+    "scipy>=1.13",
+    "six>=1.16",  # shortcut: fgbuster imports six undeclared
     "tqdm>=4",
 ]
 
@@ -45,7 +59,7 @@ mpi = [
     "mpi4py>=3.1",
 ]
 snake = [
-    "snakemake>=9.20.0 ; python_version >= '3.11'",
+    "snakemake>=9.20.0",
 ]
 
 [dependency-groups]
@@ -84,6 +98,9 @@ docs = [
 "megatop-binning-run" = "megatop.pipeline.binner_maker:main"
 "megatop-TFcomputing-run" = "megatop.pipeline.TF_computation_interface:main"
 
+[tool.uv.sources]
+# Non-uv installs follow the git URL in `dependencies`; uv pins the commit for reproducible/lowest-direct resolution.
+fgbuster = { git = "https://github.com/fgbuster/fgbuster.git", rev = "40ef92cd913411222b90434b6d68e24a682f5ffe" }
 
 [tool.ruff]
 fix = true            # autofix issues when possible
