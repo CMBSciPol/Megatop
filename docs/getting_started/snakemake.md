@@ -35,6 +35,44 @@ snakemake --cores $SLURM_CPUS_PER_TASK --configfile paramfiles/myrun.yaml
 
 With hundreds of simulations, add `-k` (`--keep-going`) so that a failing simulation does not stop the others; running the same command again picks up only what is missing.
 
+## Profiles
+
+A profile saves command-line options for a kind of run (a cluster node, a heavy configuration), so you do not retype them.
+It is a directory holding a `profile.yaml`, whose keys are Snakemake's long options without the leading `--`:
+
+```yaml
+# profiles/cluster/profile.yaml
+cores: 64
+keep-going: true         # a failing job does not stop the jobs that do not depend on it
+rerun-incomplete: true   # rerun jobs left unfinished when an allocation ran out of time
+set-threads:
+  compsep: 4
+  noisespectra: 8
+  mock_signal_SO_f093: 4  # steps per map set are named <step>_<map_set>
+```
+
+```bash
+snakemake --workflow-profile cluster --configfile paramfiles/myrun.yaml
+```
+
+- **Where**: `--workflow-profile <name>` looks for `profiles/<name>/` in the current directory and next to the Snakefile; `--workflow-profile path/to/dir` uses any directory.
+- **Do not name a profile `default`**: `profiles/default/` is loaded on every run, even without `--workflow-profile`.
+- **Command-line options replace whole profile keys**: with the profile above, `--set-threads compsep=2` also drops the profile's `noisespectra` and `mock_signal_SO_f093` values. Repeat every entry you want to keep, or edit the profile.
+- **Choosing values**: rerun a step at a few thread counts and compare its wall time in `<output_dirs.root>/benchmarks/<job>.tsv` (columns `s`, `max_rss` in MB, `mean_load` in %); stop where doubling the threads no longer pays.
+
+Memory is not limited by default.
+When jobs could exceed the machine's memory together (high nside, many cores), declare each step's peak usage (`max_rss` in the benchmarks) and the total available, so that Snakemake starts no more jobs than fit:
+
+```yaml
+resources:
+  mem_mb: 250000  # total for all running jobs
+set-resources:
+  compsep:
+    mem_mb: 6000
+```
+
+Snakemake only uses these numbers to schedule jobs: a job that uses more than declared is not stopped.
+
 ## What gets rerun
 
 Snakemake compares outputs with their inputs and with the config:
