@@ -50,7 +50,6 @@ dependencies = [
     "pysm3>=3.4.5",
     "pyyaml>=6.0",
     "scipy>=1.13",
-    "six>=1.16",  # shortcut: fgbuster imports six undeclared
     "tqdm>=4",
 ]
 
@@ -100,7 +99,7 @@ docs = [
 
 [tool.uv.sources]
 # Non-uv installs follow the git URL in `dependencies`; uv pins the commit for reproducible/lowest-direct resolution.
-fgbuster = { git = "https://github.com/fgbuster/fgbuster.git", rev = "40ef92cd913411222b90434b6d68e24a682f5ffe" }
+fgbuster = { git = "https://github.com/fgbuster/fgbuster.git", rev = "3979a24d5134dbe4554ef21f461cad721dacedde" }
 
 [tool.ruff]
 fix = true            # autofix issues when possible
