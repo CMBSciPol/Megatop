@@ -51,16 +51,19 @@ def mask_handler(manager: DataManager, config: Config):
         galactic_mask = np.ones(hp.nside2npix(config.nside))
 
         if config.masks_pars.include_galactic:
-            # Download Planck galactic mask
+            # Planck galactic mask: local file if given, else cached download
             gal_key = config.masks_pars.gal_key
             index = get_args(ValidPlanckGalKey).index(gal_key)
             logger.info(f"Using Planck {gal_key!r} galactic mask ({index = })")
-            try:
-                path = mask.fetch_planck_galactic_mask()
-            except OSError as e:  # URLError, HTTPError and timeouts are all OSError
-                msg = f"Failed to download Planck galactic mask. {mask.OFFLINE_HINT}"
-                logger.error(msg)
-                raise RuntimeError(msg) from e
+            if (path := config.masks_pars.input_galactic_mask) is not None:
+                logger.info(f"Reading galactic mask from {path}")
+            else:
+                try:
+                    path = mask.fetch_planck_galactic_mask()
+                except OSError as e:  # URLError, HTTPError and timeouts are all OSError
+                    msg = f"Failed to download Planck galactic mask. {mask.OFFLINE_HINT}"
+                    logger.error(msg)
+                    raise RuntimeError(msg) from e
             galactic_mask = hp.read_map(path, field=index)
             # Rotate from galactic to equatorial coordinates
             r = hp.Rotator(coord=["G", "C"])
