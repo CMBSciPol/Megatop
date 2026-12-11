@@ -1,6 +1,15 @@
 """
 Snakemake workflow for the Megatop CMB analysis pipeline.
 
+Pipeline:
+    mask_handler, binner                                   global
+    mock_noise, mock_signal                                per sim and per map set
+    noise_preproc -> noisecov                              per noise sim, then global
+    preproc -> compsep -> {map2cl, noisespectra} -> cl2r   per sky sim (once on real data)
+
+Each step is one `step(...)` call below, in this order. To add one, declare its inputs and
+outputs in `DataManager` and add a call; give it `threads` if it speeds up with more cores.
+
 Usage (local):
     snakemake --cores 4 --configfile paramfiles/e2e_check.yaml
     snakemake --cores 4 --configfile paramfiles/e2e_check.yaml --dry-run
@@ -78,21 +87,22 @@ def step(
     With `per_sim`, this is one wildcard rule over realisations: `inputs` and `outputs` are called
     with the `"{sim}"` pattern (`inputs` with each matched index instead if `index_inputs`).
     Otherwise they are called without arguments (global or real data).
-    `threads` defaults come from benchmarks at nside 256 (past it, steps barely speed up);
-    override per run with `--set-threads`.
+    `threads` can be overridden per run with `--set-threads <rule>=<n>`.
     """
-    suffix, args = "", ""
+    suffix, cli_args = "", ""
     if map_set is not None:
         outputs = partial(outputs, map_set=map_set)
-        suffix, args = f"_{map_set}", f" --map-set {map_set}"
+        suffix, cli_args = f"_{map_set}", f" --map-set {map_set}"
+
     if per_sim:
         rule_input = (lambda w: inputs(int(w.sim))) if index_inputs else inputs(SIM)
         rule_output = outputs(SIM)
-        args = " --sim {wildcards.sim}" + args
+        cli_args = " --sim {wildcards.sim}" + cli_args
+        job_name = f"{name}_{{sim}}{suffix}"  # e.g. mock_noise_{sim}_SO_f093
     else:
         rule_input = inputs()
         rule_output = outputs()
-    job_name = f"{name}{'_{sim}' if per_sim else ''}{suffix}"
+        job_name = name + suffix
 
     rule:
         name: name + suffix
@@ -102,7 +112,7 @@ def step(
         benchmark: BENCHMARKS / f"{job_name}.tsv"
         params: config=CONFIG_PATH, config_hash=HASH_RUN
         threads: threads
-        shell: f"{cli} --config {{params.config}}{args} > {{log}} 2>&1"
+        shell: f"{cli} --config {{params.config}}{cli_args} > {{log}} 2>&1"
 
 
 def plot(name, inputs, sentinel, cli=None):
@@ -119,13 +129,14 @@ def plot(name, inputs, sentinel, cli=None):
         shell: f"{cli or f'megatop-{name}-plot'} --config {{params.config}} > {{log}} 2>&1"
 
 
-# ── Global steps ──────────────────────────────────────────────────────────────
+# ── Pipeline steps ────────────────────────────────────────────────────────────
+# `threads` values come from benchmarks at nside 256: past them, steps barely speed up.
+SIMULATED_SKY = N_SKY > 0  # otherwise per-sky steps run once on the real data
+
 step("mask_handler", "megatop-mask-run", manager.inputs_mask, manager.outputs_mask)
 step("binner", "megatop-binning-run", manager.inputs_binner, manager.outputs_binner, threads=2)
-step("noisecov", "megatop-noisecov-run", manager.inputs_noisecov, manager.outputs_noisecov)
 
-# ── Simulations ───────────────────────────────────────────────────────────────
-# map_sets with `external_sky_map` are read from disk (see ExternalSkyMapConfig): no mock_signal
+# Map sets with `external_sky_map` are read from disk (see ExternalSkyMapConfig): no mock_signal
 # rule for them, preproc reads the external file directly.
 for _ms in megatop_config.map_sets:
     step(
@@ -136,15 +147,15 @@ for _ms in megatop_config.map_sets:
         per_sim=True,
         map_set=_ms.name,
     )
-    if N_SKY > 0 and _ms.external_sky_map is None:
+    if SIMULATED_SKY and _ms.external_sky_map is None:
         step(
             "mock_signal",
             "megatop-mock-signal-run",
             manager.inputs_mock_signal,
             manager.outputs_mock_signal,
             per_sim=True,
-            threads=2,
             map_set=_ms.name,
+            threads=2,
         )
 
 step(
@@ -153,6 +164,34 @@ step(
     manager.inputs_noise_preproc,
     manager.outputs_noise_preproc,
     per_sim=True,
+    threads=2,
+)
+step("noisecov", "megatop-noisecov-run", manager.inputs_noisecov, manager.outputs_noisecov)
+
+step(
+    "preproc",
+    "megatop-preproc-run",
+    manager.inputs_preproc,
+    manager.outputs_preproc,
+    per_sim=SIMULATED_SKY,
+    # external sky-map templates may format `id_sim` (e.g. `{id_sim:04d}`): needs the integer
+    index_inputs=True,
+    threads=2,
+)
+step(
+    "compsep",
+    "megatop-compsep-run",
+    manager.inputs_compsep,
+    manager.outputs_compsep,
+    per_sim=SIMULATED_SKY,
+    # threads do not seem to speed up fgbuster likelihood evaluations
+)
+step(
+    "map2cl",
+    "megatop-map2cl-run",
+    manager.inputs_map2cl,
+    manager.outputs_map2cl,
+    per_sim=SIMULATED_SKY,
     threads=2,
 )
 
@@ -175,27 +214,15 @@ def inputs_noisespectra(id_sim=None):
     return [*inputs, NOISE_PREPROC_DONE]
 
 
-# ── Per-sky-realisation steps (or once on real data if n_sim == 0) ────────────
-# Threads from benchmarks. compsep stays at 1: with more, its minimizer takes more iterations
-# (the gradient is roundoff noise at `eps: 1e-12`), so it runs slower, not faster.
-_THREADS = {"preproc": 2, "map2cl": 2, "noisespectra": 4}
-for _name, _cli, _inputs, _outputs in [
-    ("preproc", "megatop-preproc-run", manager.inputs_preproc, manager.outputs_preproc),
-    ("compsep", "megatop-compsep-run", manager.inputs_compsep, manager.outputs_compsep),
-    ("map2cl", "megatop-map2cl-run", manager.inputs_map2cl, manager.outputs_map2cl),
-    ("noisespectra", "megatop-noisespectra-run", inputs_noisespectra, manager.outputs_noisespectra),
-    ("cl2r", "megatop-cl2r-run", manager.inputs_cl2r, manager.outputs_cl2r),
-]:
-    step(
-        _name,
-        _cli,
-        _inputs,
-        _outputs,
-        per_sim=N_SKY > 0,
-        # external sky-map templates may format `id_sim` (e.g. `{id_sim:04d}`): needs the integer
-        index_inputs=_name == "preproc",
-        threads=_THREADS.get(_name, 1),
-    )
+step(
+    "noisespectra",
+    "megatop-noisespectra-run",
+    inputs_noisespectra,
+    manager.outputs_noisespectra,
+    per_sim=SIMULATED_SKY,
+    threads=4,
+)
+step("cl2r", "megatop-cl2r-run", manager.inputs_cl2r, manager.outputs_cl2r, per_sim=SIMULATED_SKY)
 
 # ── Plots ─────────────────────────────────────────────────────────────────────
 # Single-realisation plotters use the first sky realisation (or the real data).
