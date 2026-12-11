@@ -51,7 +51,9 @@ so later runs read the cached copy without network access.
 On clusters whose compute nodes have no internet access, fill the cache from a login node:
 
 ```bash
-export ASTROPY_CACHE_DIR=$WORK/astropy-cache  # optional, to avoid cluttering $HOME
+# optional, to avoid cluttering $HOME; set it in your job scripts too
+export ASTROPY_CACHE_DIR=$WORK/astropy-cache
+mkdir -p $ASTROPY_CACHE_DIR  # astropy ignores the variable if the directory does not exist
 megatop-prefetch --config config.yml
 ```
 
