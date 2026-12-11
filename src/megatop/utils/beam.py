@@ -13,9 +13,12 @@ from .logger import logger
 
 
 def gaussian_bl(fwhm_arcmin: float, lmax: int) -> npt.NDArray:
-    """Gaussian beam of shape ``(2, lmax+1)``: temperature and polarization."""
-    bl = hu.gauss_beam(fwhm_arcmin, lmax, pol=True)
-    return np.array([bl[:, 0], bl[:, 1]])
+    """Gaussian beam of shape ``(2, lmax+1)``: temperature and polarization.
+
+    healpy returns the T, E, B and TE beams; only T and E are kept, since for a Gaussian
+    beam B equals E and TE is sqrt(T * E).
+    """
+    return hu.gauss_beam(fwhm_arcmin, lmax, pol=True)[:, :2].T
 
 
 def load_bl(filename: Path, lmax: int, key: str = "B_l") -> npt.NDArray:
@@ -65,10 +68,10 @@ def get_bls(config: Config, manager: DataManager, lmax: int) -> npt.NDArray:
     bls = []
     for map_set, filename in zip(config.map_sets, manager.get_beam_filenames(), strict=True):
         if filename is None:
-            logger.info(f"{map_set.name}: Gaussian beam with FWHM {map_set.beam} arcmin")
+            logger.debug(f"{map_set.name}: Gaussian beam with FWHM {map_set.beam} arcmin")
             bl = gaussian_bl(map_set.beam, lmax)
         else:
-            logger.info(f"{map_set.name}: beam read from {filename}")
+            logger.debug(f"{map_set.name}: beam read from {filename}")
             bl = load_bl(filename, lmax, key=map_set.beam_file_key)
         if np.any(bl <= 0):
             msg = f"Beam of {map_set.name} is not strictly positive up to lmax={lmax}"

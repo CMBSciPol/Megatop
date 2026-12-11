@@ -5,7 +5,6 @@ import numpy as np
 import pymaster as nmt
 from numpy.typing import NDArray
 
-import megatop.utils.harmonic as hu
 from megatop.config import CAMBCosmoPars
 from megatop.landscapes import AbstractLandscape
 from megatop.utils import logger
@@ -138,11 +137,6 @@ def compute_auto_cross_cl_from_maps_dict(
                     cl_dict[key1 + "x" + key2] = tf_corrected_cl_matrix[i, j]
 
     return cl_dict
-
-
-def gauss_beam_pol(fwhm_arcmin: float, lmax: int):
-    """Polarization (E-mode) Gaussian beam window function, shape `(lmax + 1,)`."""
-    return hu.gauss_beam(fwhm_arcmin, lmax, pol=True)[:, 1]
 
 
 def initialize_nmt_workspace(
