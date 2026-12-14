@@ -262,6 +262,9 @@ class MasksConfig(StrictModel):
     include_galactic: bool = False
     galactic_mask_name: str = "galactic_mask"
     gal_key: ValidPlanckGalKey | None = None
+    input_galactic_mask: Path | None = None
+    """Local copy of the Planck `HFI_Mask_GalPlane-apo0_2048_R2.00.fits` file (field picked
+    by `gal_key`). If None, the file is downloaded into the astropy cache."""
 
     include_sources: bool = False
     input_sources_mask: Path | None = None

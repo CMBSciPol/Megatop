@@ -1,5 +1,4 @@
 import argparse
-import os
 from pathlib import Path
 
 import healpy as hp
@@ -10,8 +9,6 @@ from megatop import Config, DataManager
 from megatop.utils import Timer, logger
 from megatop.utils.mask import apply_binary_mask
 from megatop.utils.plot import freq_maps_plotter, plotTTEEBB
-
-HEALPY_DATA_PATH = os.getenv("HEALPY_LOCAL_DATA", None)
 
 
 def plot_preprocessed_maps(manager, config, id_sim=None, maps=True, cls=True):

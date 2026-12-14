@@ -41,6 +41,25 @@ Both extras can be combined:
 pip install "megatop[mpi,snake] @ git+https://github.com/CMBSciPol/Megatop.git"
 ```
 
+## Remote data and offline clusters
+
+Some inputs are downloaded on first use: the SO nominal hitmap, the Planck galactic mask,
+HEALPix pixel window functions and PySM templates.
+All of them go through the [astropy cache](https://docs.astropy.org/en/stable/utils/data.html),
+so later runs read the cached copy without network access.
+
+On clusters whose compute nodes have no internet access, fill the cache from a login node:
+
+```bash
+# optional, to avoid cluttering $HOME; set it in your job scripts too
+export ASTROPY_CACHE_DIR=$WORK/astropy-cache
+mkdir -p $ASTROPY_CACHE_DIR  # astropy ignores the variable if the directory does not exist
+megatop-prefetch --config config.yml
+```
+
+Alternatively, the config can point at local copies: `nhits_map_path` in each map set, and
+`masks_pars.input_galactic_mask` for a galactic mask file.
+
 ## Development
 
 You should clone the [repository](https://github.com/CMBSciPol/Megatop) and install in editable mode with the `dev` dependency group.
