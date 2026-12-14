@@ -3,6 +3,7 @@
 PARAM_FILE="../paramfiles/d0s0_goal_optimistic_wolz_etal.yaml"
 
 echo "Running pipeline with paramfile: ${PARAM_FILE}"
+python -c 'import sys; from megatop import Config, DataManager; DataManager(Config.load_yaml(sys.argv[1])).dump_config()' "${PARAM_FILE}"
 
 
 echo "------------------------------------------------------------"

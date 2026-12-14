@@ -46,6 +46,7 @@ else
     echo "Running e2e check with config: ${PARAM_FILE}"
 fi
 echo ""
+python -c 'import sys; from megatop import Config, DataManager; DataManager(Config.load_yaml(sys.argv[1])).dump_config()' "${PARAM_FILE}"
 
 step() {
     echo "--- $* ---"

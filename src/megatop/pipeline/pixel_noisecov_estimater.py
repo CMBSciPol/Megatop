@@ -67,7 +67,6 @@ def main():
 
     config = Config.load_yaml(args.config)
     manager = DataManager(config)
-    manager.dump_config()
     manager.create_output_dirs(config.map_sim_pars.n_sim, config.noise_sim_pars.n_sim)
 
     aggregate_noise_cov(manager, config)
