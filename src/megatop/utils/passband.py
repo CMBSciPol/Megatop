@@ -17,6 +17,9 @@ TOPHAT_N_SAMPLES = 101
 _CENTRE_WARN_TOL = 0.2
 """Warn when the band centre differs from freq_tag by more than this fraction."""
 
+NEGATIVE_WEIGHT_TOL = 1e-3
+"""Negative weights integrating to at most this fraction of the positive ones are set to 0."""
+
 
 def check_passband(frequency, weight, name: str = "") -> None:
     """Raise a ValueError if a sampled passband is not usable for integration."""
@@ -45,9 +48,31 @@ def check_passband(frequency, weight, name: str = "") -> None:
         raise ValueError(msg)
 
 
+def clip_small_negative_weights(frequency, weight, name: str = "") -> np.ndarray:
+    """Set negative weights to 0 when they are negligible (measurement noise, as in the
+    Planck HFI transmissions); otherwise return the weights unchanged."""
+    negative = trapezoid(np.clip(-weight, 0, None), frequency)
+    positive = trapezoid(np.clip(weight, 0, None), frequency)
+    if not 0 < negative <= NEGATIVE_WEIGHT_TOL * positive:
+        return weight
+    logger.warning(
+        f"Passband {name}: setting {np.sum(weight < 0)} negative weights to 0 "
+        f"(they integrate to {negative / positive:.1e} of the positive ones)."
+    )
+    return np.clip(weight, 0, None)
+
+
+def trim_passband(frequency, weight, threshold: float) -> tuple[np.ndarray, np.ndarray]:
+    """Drop the tails where the weight is below threshold * max(weight), keeping one
+    sample on each side of the retained range."""
+    above = np.nonzero(weight > threshold * weight.max())[0]
+    sl = slice(max(above[0] - 1, 0), above[-1] + 2)
+    return frequency[sl], weight[sl]
+
+
 def read_passband(path) -> tuple[np.ndarray, np.ndarray]:
     """Read a passband IPAC table with columns ``bandpass_frequency`` (GHz) and
-    ``bandpass_weight``, and check it."""
+    ``bandpass_weight``, and check it. Negligible negative weights are set to 0."""
     tab = QTable.read(path, format="ascii.ipac")
     for col in ("bandpass_frequency", "bandpass_weight"):
         if col not in tab.colnames:
@@ -55,6 +80,8 @@ def read_passband(path) -> tuple[np.ndarray, np.ndarray]:
             raise ValueError(msg)
     frequency = np.array(tab["bandpass_frequency"], dtype=float)
     weight = np.array(tab["bandpass_weight"], dtype=float)
+    if np.all(np.isfinite(weight)) and np.any(weight < 0):
+        weight = clip_small_negative_weights(frequency, weight, name=str(path))
     check_passband(frequency, weight, name=str(path))
     return frequency, weight
 
@@ -85,9 +112,10 @@ def passband_constructor(config: Config, manager: DataManager, passband_int: boo
 
     With ``passband_int=False`` the passband is a delta at ``freq_tag`` (weight 1).
     Otherwise it is a top-hat (``passband_tophat_width``) or read from
-    ``passband_filename``, then resampled if ``passband_pars.n_samples`` is set.
+    ``passband_filename``, then trimmed and resampled if ``passband_pars.n_samples`` is set.
     """
     n_samples = config.passband_pars.n_samples
+    trim_threshold = config.passband_pars.trim_threshold
     for map_set in config.map_sets:
         if not passband_int:
             map_set.frequency = map_set.freq_tag
@@ -98,6 +126,7 @@ def passband_constructor(config: Config, manager: DataManager, passband_int: boo
         else:
             frequency, weight = read_passband(manager.path_to_passbands / map_set.passband_filename)
         if n_samples is not None:
+            frequency, weight = trim_passband(frequency, weight, trim_threshold)
             frequency, weight = resample_passband(frequency, weight, n_samples)
             check_passband(frequency, weight, name=f"{map_set.name} (resampled)")
         centre = passband_centre(frequency, weight)

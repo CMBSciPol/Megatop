@@ -522,8 +522,11 @@ class Cl2rConfig(StrictModel):
 class PassbandConfig(StrictModel):
     n_samples: int | None = Field(default=None, ge=2)
     """If set, every passband (file or top-hat) is linearly interpolated onto this many
-    evenly spaced frequencies spanning its original range. This gives all bands the same
-    length, which the pinned fgbuster needs for the component separation."""
+    evenly spaced frequencies, after trimming its tails (see ``trim_threshold``). This gives
+    all bands the same length, which the pinned fgbuster needs for the component separation."""
+    trim_threshold: float = Field(default=1e-4, ge=0, lt=1)
+    """Before resampling, drop the tails where the weight is below this fraction of its
+    maximum (keeping one sample on each side). Only used when ``n_samples`` is set."""
 
 
 class Config(StrictModel):

@@ -87,6 +87,24 @@ def test_check_passband_rejects(frequency, weight, match):
         passband.check_passband(np.array(frequency), np.array(weight))
 
 
+def test_read_passband_clips_small_negative_weights(tmp_path, caplog):
+    frequency, weight = skewed_band(145.0, 101)
+    weight[weight < 0.05] = -1e-5  # noise-level negatives in the tails
+    write_passband(tmp_path / "band.tbl", frequency, weight)
+    _, w = passband.read_passband(tmp_path / "band.tbl")
+    assert np.all(w >= 0)
+    np.testing.assert_array_equal(w[weight > 0], weight[weight > 0])
+    assert "negative weights to 0" in caplog.text
+
+
+def test_read_passband_rejects_large_negative_weights(tmp_path):
+    frequency, weight = skewed_band(145.0, 101)
+    weight[:20] = -0.5
+    write_passband(tmp_path / "band.tbl", frequency, weight)
+    with pytest.raises(ValueError, match="negative weights"):
+        passband.read_passband(tmp_path / "band.tbl")
+
+
 # --- top-hat, resampling and constructor --------------------------------------
 
 
@@ -104,6 +122,38 @@ def test_resample_passband_preserves_linear_band():
     assert len(f2) == 50
     assert (f2[0], f2[-1]) == (80.0, 120.0)
     np.testing.assert_allclose(w2, np.linspace(1.0, 3.0, 50))
+
+
+def test_trim_passband_keeps_one_sample_each_side():
+    f = np.arange(10.0) + 1
+    w = np.array([0, 1e-6, 1e-3, 0.5, 1, 0.5, 1e-3, 1e-6, 0, 0])
+    f2, w2 = passband.trim_passband(f, w, 1e-2)
+    np.testing.assert_array_equal(f2, [3, 4, 5, 6, 7])
+    np.testing.assert_array_equal(passband.trim_passband(f, w, 0.0)[0], f[:9])
+
+
+@pytest.mark.parametrize(("trim_threshold", "max_error"), [(1e-4, 1e-3), (0.0, None)])
+def test_resampling_long_tailed_band(tmp_path, monkeypatch, trim_threshold, max_error):
+    """Planck-HFI-like band: narrow core, finely sampled over 0.5-5000 GHz with tiny tails.
+    Resampling the whole range is wrong; trimming the tails first fixes it."""
+    monkeypatch.setattr(np, "trapz", np.trapezoid, raising=False)
+    frequency = np.arange(0.5, 5000.0, 0.5)
+    weight = np.exp(-0.5 * ((frequency - 145.0) / 12.0) ** 8) + 1e-9
+    config = make_config(tmp_path, [map_set(145, passband_filename="band.tbl")], n_samples=128)
+    config.passband_pars.trim_threshold = trim_threshold
+    manager = DataManager(config)
+    write_passband(manager.path_to_passbands / "band.tbl", frequency, weight)
+    (ms,) = passband.passband_constructor(config, manager, passband_int=True)
+
+    def dust(f, w):
+        bands = passband.fgbuster_passband([type("M", (), {"frequency": f, "weight": w})])
+        return Dust(353.0, temp=TEMP_D).eval(bands, BETA_D)[0]
+
+    error = abs(dust(ms.frequency, ms.weight) / dust(frequency, weight) - 1)
+    if max_error is None:
+        assert error > 1e-2
+    else:
+        assert error < max_error
 
 
 def test_tophat_config_validation():
