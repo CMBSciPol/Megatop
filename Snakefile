@@ -35,9 +35,7 @@ if not workflow.configfiles:
 megatop_config = Config.model_validate(config)
 manager = DataManager(megatop_config)
 CONFIG_PATH = manager.path_to_output / "config_resolved.yaml"
-_tmp = CONFIG_PATH.with_suffix(".tmp.yaml")
-megatop_config.dump_yaml(_tmp)
-_tmp.replace(CONFIG_PATH)  # atomic: running jobs never see a partial file
+megatop_config.dump_yaml(CONFIG_PATH)
 assert Config.load_yaml(CONFIG_PATH) == megatop_config, "resolved config does not round-trip"
 
 N_SKY = megatop_config.map_sim_pars.n_sim

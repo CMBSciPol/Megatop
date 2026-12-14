@@ -225,8 +225,6 @@ def main():
         config, manager
     )  # Initialize the workspace once and for all (WARNING WHEN WE'LL NEED EFFECTIVE BEAMS !!!!!)
     if rank == 0:
-        if args.sim is None:  # parallel per-sim jobs would race on the same file
-            manager.dump_config()
         manager.create_output_dirs(config.map_sim_pars.n_sim, config.noise_sim_pars.n_sim)
 
     if args.sim is not None:

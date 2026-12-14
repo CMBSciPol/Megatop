@@ -140,3 +140,12 @@ def test_get_default_config(example_config: Config, tmp_path: Path) -> None:
     content = out_file.read_text()
     assert "output_dirs" in content
     assert "data_dirs" in content
+
+
+def test_dump_yaml_overwrites_atomically(example_config: Config, tmp_path: Path) -> None:
+    out_file = tmp_path / "config.yaml"
+    out_file.write_text("stale")
+    example_config.dump_yaml(out_file)
+
+    assert Config.load_yaml(out_file) == example_config
+    assert list(tmp_path.iterdir()) == [out_file]  # no temporary file left behind

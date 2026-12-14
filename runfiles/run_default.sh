@@ -7,6 +7,7 @@ echo "Running pipeline with paramfile: ${PARAM_FILE}"
 conda init bash
 source ~/.bashrc
 conda activate megatop
+python -c 'import sys; from megatop import Config, DataManager; DataManager(Config.load_yaml(sys.argv[1])).dump_config()' "${PARAM_FILE}"
 
 
 echo "------------------------------------------------------------"

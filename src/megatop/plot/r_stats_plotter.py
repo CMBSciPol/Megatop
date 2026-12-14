@@ -126,9 +126,6 @@ def main():
 
     managers = [DataManager(cfg) for cfg in configs]
 
-    for manager in managers:
-        manager.dump_config()
-
     plot_r_statistics(managers, configs)
 
 

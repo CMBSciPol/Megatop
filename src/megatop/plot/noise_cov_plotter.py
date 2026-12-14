@@ -108,7 +108,6 @@ def main():
     else:
         config = Config.load_yaml(args.config)
     manager = DataManager(config)
-    manager.dump_config()
 
     logger.info("Plotting noise cov outputs...")
 

@@ -486,7 +486,6 @@ def main():
         num_groups = 1
 
     if rank == 0:
-        manager.dump_config()
         manager.create_output_dirs(config.map_sim_pars.n_sim, config.noise_sim_pars.n_sim)
     if world is not None:
         world.Barrier()
