@@ -133,10 +133,9 @@ def test_trim_passband_keeps_one_sample_each_side():
 
 
 @pytest.mark.parametrize(("trim_threshold", "max_error"), [(1e-4, 1e-3), (0.0, None)])
-def test_resampling_long_tailed_band(tmp_path, monkeypatch, trim_threshold, max_error):
+def test_resampling_long_tailed_band(tmp_path, trim_threshold, max_error):
     """Planck-HFI-like band: narrow core, finely sampled over 0.5-5000 GHz with tiny tails.
     Resampling the whole range is wrong; trimming the tails first fixes it."""
-    monkeypatch.setattr(np, "trapz", np.trapezoid, raising=False)
     frequency = np.arange(0.5, 5000.0, 0.5)
     weight = np.exp(-0.5 * ((frequency - 145.0) / 12.0) ** 8) + 1e-9
     config = make_config(tmp_path, [map_set(145, passband_filename="band.tbl")], n_samples=128)
@@ -239,9 +238,7 @@ def constant_maps(**params):
 
 
 @pytest.mark.parametrize("kind", ["file", "tophat", "resampled"])
-def test_pysm_and_fgbuster_band_integration_agree(tmp_path, monkeypatch, kind):
-    # The local fgbuster branch still calls np.trapz, removed in numpy 2.
-    monkeypatch.setattr(np, "trapz", np.trapezoid, raising=False)
+def test_pysm_and_fgbuster_band_integration_agree(tmp_path, kind):
     if kind == "tophat":
         ms = map_set(145, passband_tophat_width=0.3)
     else:
