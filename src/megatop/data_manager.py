@@ -270,7 +270,6 @@ class DataManager:
         signalling that no TF is available for that frequency.
         """
         if self._config.map_sim_pars.generate_sims_for_TF:
-            logger.info("Internal TF used, generating TF path on the fly")
             name_list = []
             for map_set in self._config.map_sets:
                 file_name = f"transfer_function_{map_set.name}_x_{map_set.name}"
