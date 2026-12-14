@@ -10,15 +10,7 @@ Pipeline:
 Each step is one `step(...)` call below, in this order. To add one, declare its inputs and
 outputs in `DataManager` and add a call; give it `threads` if it speeds up with more cores.
 
-Usage (local):
-    snakemake --cores 4 --configfile paramfiles/e2e_check.yaml
-    snakemake --cores 4 --configfile paramfiles/e2e_check.yaml --dry-run
-    snakemake plots --cores 4 --configfile paramfiles/e2e_check.yaml
-
-Usage (on a SLURM allocation):
-    snakemake --cores $SLURM_CPUS_PER_TASK --configfile paramfiles/e2e_check.yaml
-
-Overrides (later files win), reruns and more: docs/getting_started/snakemake.md
+See docs/getting_started/snamemake.md for usage.
 """
 
 import hashlib
@@ -39,7 +31,8 @@ megatop_config.dump_yaml(CONFIG_PATH)
 assert Config.load_yaml(CONFIG_PATH) == megatop_config, "resolved config does not round-trip"
 
 N_SKY = megatop_config.map_sim_pars.n_sim
-SKY_IDS = list(range(N_SKY)) if N_SKY > 0 else [None]  # None: real data
+SIMULATED_SKY = N_SKY > 0  # otherwise per-sky steps run once on the real data
+SKY_IDS = list(range(N_SKY)) if SIMULATED_SKY else [None]  # None: real data
 SIM = "{sim}"
 LOGS = manager.path_to_output / "logs"
 BENCHMARKS = manager.path_to_output / "benchmarks"
@@ -91,19 +84,19 @@ def step(
     if map_set is not None:
         outputs = partial(outputs, map_set=map_set)
         suffix, cli_args = f"_{map_set}", f" --map-set {map_set}"
+    rule_name = job_name = name + suffix
 
     if per_sim:
         rule_input = (lambda w: inputs(int(w.sim))) if index_inputs else inputs(SIM)
         rule_output = outputs(SIM)
         cli_args = " --sim {wildcards.sim}" + cli_args
-        job_name = f"{name}_{{sim}}{suffix}"  # e.g. mock_noise_{sim}_SO_f093
+        job_name = f"{name}_{SIM}{suffix}"  # e.g. mock_noise_{sim}_SO_f093
     else:
         rule_input = inputs()
         rule_output = outputs()
-        job_name = name + suffix
 
     rule:
-        name: name + suffix
+        name: rule_name
         input: rule_input
         output: rule_output
         log: LOGS / f"{job_name}.log"
@@ -113,7 +106,7 @@ def step(
         shell: f"{cli} --config {{params.config}}{cli_args} > {{log}} 2>&1"
 
 
-def plot(name, inputs, sentinel, cli=None):
+def plot(name, inputs, sentinel):
     """Declare a plotter. Outputs are touch-sentinels: some plot filenames are config-dependent and
     nothing downstream reads them. `inputs` must cover every file the plotter reads."""
     PLOTS.append(sentinel)
@@ -124,12 +117,11 @@ def plot(name, inputs, sentinel, cli=None):
         output: touch(sentinel)
         log: LOGS / f"plot_{name}.log"
         params: config=CONFIG_PATH, config_hash=HASH_PLOT
-        shell: f"{cli or f'megatop-{name}-plot'} --config {{params.config}} > {{log}} 2>&1"
+        shell: f"megatop-{name}-plot --config {{params.config}} > {{log}} 2>&1"
 
 
 # ── Pipeline steps ────────────────────────────────────────────────────────────
 # `threads` values come from benchmarks at nside 256: past them, steps barely speed up.
-SIMULATED_SKY = N_SKY > 0  # otherwise per-sky steps run once on the real data
 
 step("mask_handler", "megatop-mask-run", manager.inputs_mask, manager.outputs_mask)
 step("binner", "megatop-binning-run", manager.inputs_binner, manager.outputs_binner, threads=2)
@@ -194,22 +186,14 @@ step(
 )
 
 # Every noisespectra job reads all noise realisations. Depending on them directly makes
-# N_SKY x N_NOISE edges, which dominate DAG building at hundreds of sims: go through one node.
-NOISE_PREPROC_DONE = manager.path_to_covar / ".noise_preproc_done"
-_noise_preproc_outputs = manager.inputs_noisecov()
-
-
-rule noise_preproc_done:
-    input:
-        _noise_preproc_outputs,
-    output:
-        touch(NOISE_PREPROC_DONE),
+# N_SKY x N_NOISE edges, which dominate DAG building at hundreds of sims. noisecov already depends
+# on all of them, so depend on its outputs instead.
+_noise_preproc_outputs = set(manager.inputs_noisecov())
 
 
 def inputs_noisespectra(id_sim=None):
-    noise = set(_noise_preproc_outputs)
-    inputs = [p for p in manager.inputs_noisespectra(id_sim) if p not in noise]
-    return [*inputs, NOISE_PREPROC_DONE]
+    inputs = [p for p in manager.inputs_noisespectra(id_sim) if p not in _noise_preproc_outputs]
+    return [*inputs, *manager.outputs_noisecov()]
 
 
 step(
@@ -261,10 +245,9 @@ plot(
 )
 plot("cl2r", per_sky(manager.outputs_cl2r), manager.path_to_mcmc_plots / ".done_cl2r")
 plot(
-    "mcmc",
+    "cl2r_mcmc",
     [*per_sky(manager.outputs_cl2r), *per_sky(manager.outputs_noisespectra)],
     manager.path_to_mcmc_plots / ".done_mcmc",
-    cli="megatop-cl2r_mcmc-plot",
 )
 
 
