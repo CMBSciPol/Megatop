@@ -1,5 +1,4 @@
 import argparse
-import os
 from pathlib import Path
 
 import healpy as hp
@@ -15,8 +14,6 @@ from megatop.utils.beam import get_bls
 from megatop.utils.mask import apply_binary_mask
 from megatop.utils.mock import get_noise_experiment
 from megatop.utils.plot import freq_maps_plotter, plotTTEEBB, plotTTEEBB_diff
-
-HEALPY_DATA_PATH = os.getenv("HEALPY_LOCAL_DATA", None)
 
 
 def plot_fiducial_spectra(manager: DataManager):

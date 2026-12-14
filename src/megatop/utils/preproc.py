@@ -1,4 +1,3 @@
-import os
 from pathlib import Path
 
 import healpy as hp
@@ -15,8 +14,6 @@ from megatop.utils.compsep import set_alm_tozero_above_lmax, set_alm_tozero_belo
 
 from .logger import logger
 from .timer import function_timer
-
-HEALPY_DATA_PATH = os.getenv("HEALPY_LOCAL_DATA", None)
 
 
 @function_timer("common-beam-and-nside")
@@ -69,9 +66,7 @@ def common_beam_and_nside(
             m = enmap.apply_window(m, pow=-1)
         else:
             # Input window must be computed per map: input nsides may differ (e.g. MSS2)
-            wpix_in = hp.pixwin(
-                nside_input_maps[i_beam], pol=True, lmax=lmax, datapath=HEALPY_DATA_PATH
-            )
+            wpix_in = hp.pixwin(nside_input_maps[i_beam], pol=True, lmax=lmax)
             wpix_in[1][0:2] = 1.0  # in order not to divide by 0
             sm_corr_T = sm_corr_T / wpix_in[0]
             sm_corr_P = sm_corr_P / wpix_in[1]

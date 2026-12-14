@@ -1,4 +1,3 @@
-import os
 import zlib
 
 import healpy as hp
@@ -21,8 +20,6 @@ from ..data_manager import DataManager
 from . import V3calc as V3
 from . import V3p1calc as V3p1
 from .logger import logger
-
-HEALPY_DATA_PATH = os.getenv("HEALPY_LOCAL_DATA", None)
 
 
 def get_Cl_CMB_model_from_manager(manager: DataManager):
@@ -293,14 +290,9 @@ def beam_winpix_correction(freq_map, bl, lmax: int):
         out = hu.alm2map(alms_in, spin=[0, 2], shape=freq_map.shape, wcs=freq_map.wcs, lmax=lmax)
         return enmap.apply_window(out, pow=1)
 
+    # Pixel window function of input maps
     nside = hp.npix2nside(freq_map.shape[-1])
-    wpix_in = hp.pixwin(
-        nside,
-        pol=True,
-        lmax=lmax,
-        datapath=HEALPY_DATA_PATH,
-    )  # Pixel window function of input maps
-
+    wpix_in = hp.pixwin(nside, pol=True, lmax=lmax)
     sm_corr_T = bl[0] * wpix_in[0]
     sm_corr_P = bl[1] * wpix_in[1]
 

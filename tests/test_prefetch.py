@@ -7,7 +7,6 @@ def test_prefetch_fetches_what_the_config_needs(mocker):
     config.masks_pars.include_galactic = True
     config.masks_pars.gal_key = "GAL070"
     mocker.patch.object(pf.mask, "SO_NOMINAL_HITMAP_PATH", None)
-    mocker.patch.object(pf.mask, "HEALPY_DATA_PATH", None)
     hitmap = mocker.patch.object(pf.mask, "fetch_so_nominal_hitmap")
     galmask = mocker.patch.object(pf.mask, "fetch_planck_galactic_mask")
     pixwin = mocker.patch.object(pf.hp, "pixwin")

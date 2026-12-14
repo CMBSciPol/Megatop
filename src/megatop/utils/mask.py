@@ -20,7 +20,6 @@ SO_NOMINAL_HITMAP_URL = "https://portal.nersc.gov/cfs/sobs/users/so_bb/norm_nHit
 # for CI/tests). When set, no network access is performed.
 SO_NOMINAL_HITMAP_PATH = os.getenv("SO_NOMINAL_HITMAP_PATH", None)
 
-HEALPY_DATA_PATH = os.getenv("HEALPY_LOCAL_DATA", None)
 
 OFFLINE_HINT = (
     "Not in the astropy cache and download failed. Without internet access (e.g. "

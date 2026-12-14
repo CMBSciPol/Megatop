@@ -28,7 +28,7 @@ def prefetch(config: Config) -> None:
 
     # HEALPix mocks and preprocessing apply the pixel window at the working nside.
     # shortcut: external input maps at another nside need their own pixwin file, fetched on first use.
-    if not config.is_car and mask.HEALPY_DATA_PATH is None:
+    if not config.is_car:
         logger.info(f"Fetching HEALPix pixel window for nside {config.nside}")
         hp.pixwin(config.nside, pol=True)
 
