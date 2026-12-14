@@ -29,7 +29,7 @@ pip install megatop[mpi] @ git+https://github.com/CMBSciPol/Megatop.git
 
 Refer to the [mpi4py documentation](https://mpi4py.readthedocs.io/en/stable/install.html) for more information.
 
-To use [Snakemake](https://snakemake.readthedocs.io/) to orchestrate the pipeline (recommended, requires Python >= 3.11):
+To use [Snakemake](https://snakemake.readthedocs.io/) to orchestrate the pipeline (recommended):
 
 ```bash
 pip install megatop[snake] @ git+https://github.com/CMBSciPol/Megatop.git
