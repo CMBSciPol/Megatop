@@ -145,7 +145,8 @@ def fgbuster_passband(map_sets: list) -> list:
 
     The weights (response to Jy/sr) are multiplied by the K_CMB -> Jy/sr conversion and
     normalised, so that fgbuster's plain trapezoid of a K_CMB SED gives the band-averaged
-    signal in K_CMB, as pysm3 does with ``output_unit=uK_CMB``.
+    signal in K_CMB, as pysm3 does with ``output_unit=uK_CMB``. The bands may have
+    different numbers of samples.
     """
     passbands_norm = []
     for map_set in map_sets:
@@ -155,10 +156,4 @@ def fgbuster_passband(map_sets: list) -> list:
         )  # so now on top of the weight we have the conversion factor from K_CMB to Jy/sr
         weight /= trapezoid(np.nan_to_num(weight, nan=0), map_set.frequency * 1e9)
         passbands_norm.append([map_set.frequency, np.nan_to_num(weight, nan=0)])
-    if len({len(frequency) for frequency, _ in passbands_norm}) > 1:
-        msg = (
-            "Passbands have different numbers of samples, which the pinned fgbuster cannot "
-            "handle; set passband_pars.n_samples to resample them onto a common length."
-        )
-        raise ValueError(msg)
     return passbands_norm

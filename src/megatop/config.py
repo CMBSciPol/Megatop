@@ -17,8 +17,8 @@ if TYPE_CHECKING:
 __all__ = [
     "SO_NOMINAL",
     "CAMBCosmoPars",
-    "Config",
     "CompSepConfig",
+    "Config",
     "DataDirsConfig",
     "FiducialCMBConfig",
     "GeneralConfig",
@@ -33,8 +33,8 @@ __all__ = [
     "PreProcessingConfig",
     "V3Noise",
     "V3Sensitivity",
-    "ValidPlanckGalKey",
     "ValidExperimentConfig",
+    "ValidPlanckGalKey",
 ]
 
 
@@ -521,9 +521,10 @@ class Cl2rConfig(StrictModel):
 
 class PassbandConfig(StrictModel):
     n_samples: int | None = Field(default=None, ge=2)
-    """If set, every passband (file or top-hat) is linearly interpolated onto this many
-    evenly spaced frequencies, after trimming its tails (see ``trim_threshold``). This gives
-    all bands the same length, which the pinned fgbuster needs for the component separation."""
+    """Optional. If set, every passband (file or top-hat) is linearly interpolated onto this
+    many evenly spaced frequencies, after trimming its tails (see ``trim_threshold``), e.g. to
+    cap the cost of finely sampled bands. By default (None) the passbands are used as they
+    are; they need not have the same number of samples."""
     trim_threshold: float = Field(default=1e-4, ge=0, lt=1)
     """Before resampling, drop the tails where the weight is below this fraction of its
     maximum (keeping one sample on each side). Only used when ``n_samples`` is set."""

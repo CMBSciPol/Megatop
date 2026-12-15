@@ -4,6 +4,7 @@ import pysm3
 import pytest
 from astropy.table import QTable
 from fgbuster.component_model import CMB, Dust, Synchrotron
+from fgbuster.mixingmatrix import MixingMatrix
 from pydantic import ValidationError
 from pysm3 import units as u
 
@@ -17,6 +18,7 @@ from megatop.config import (
     OutputDirsConfig,
     PassbandConfig,
 )
+from megatop.pipeline import parametric_separater
 from megatop.utils import passband
 
 
@@ -202,19 +204,45 @@ def test_constructor_warns_far_centre(tmp_path, caplog):
     assert "far from freq_tag" in caplog.text
 
 
-def test_fgbuster_passband_needs_equal_lengths(tmp_path):
+def test_ragged_passbands_through_compsep(tmp_path):
+    """Passbands with different numbers of samples go to fgbuster as they are, and the
+    weighted component separation recovers the dust and synchrotron indices."""
     config = make_config(
-        tmp_path, [map_set(93, passband_tophat_width=0.3), map_set(145, passband_filename="b.tbl")]
+        tmp_path,
+        [
+            map_set(27, passband_filename="b27.tbl"),
+            map_set(93, passband_filename="b93.tbl"),
+            map_set(145, passband_tophat_width=0.3),
+            map_set(280, passband_filename="b280.tbl"),
+        ],
     )
+    config.general_pars.pixelisation.healpix.nside = 4
+    config.parametric_sep_pars.passband_int = True
     manager = DataManager(config)
-    write_passband(manager.path_to_passbands / "b.tbl", *skewed_band(145.0, 60))
+    for centre, n in [(27, 41), (93, 60), (280, 77)]:
+        write_passband(manager.path_to_passbands / f"b{centre}.tbl", *skewed_band(centre, n))
     map_sets = passband.passband_constructor(config, manager, passband_int=True)
-    with pytest.raises(ValueError, match="n_samples"):
-        passband.fgbuster_passband(map_sets)
+    assert [len(m.frequency) for m in map_sets] == [41, 60, passband.TOPHAT_N_SAMPLES, 77]
 
-    config.passband_pars.n_samples = 64
-    map_sets = passband.passband_constructor(config, manager, passband_int=True)
-    assert [len(f) for f, _ in passband.fgbuster_passband(map_sets)] == [64, 64]
+    # noiseless data built from the band-integrated mixing matrix
+    bands = passband.fgbuster_passband(map_sets)
+    components = [CMB(), Dust(150.0, temp=TEMP_D), Synchrotron(150.0)]
+    A = MixingMatrix(*components).evaluator(bands)([BETA_D, BETA_S])
+    npix = 12 * 4**2
+    amplitudes = np.random.default_rng(0).normal(size=(3, 3, npix))  # (comp, IQU, pix)
+    maps = np.einsum("fc, csp -> fsp", A, amplitudes)
+    for path, m in [
+        (manager.get_path_to_preprocessed_maps(0), maps),
+        (manager.path_to_pixel_noisecov, np.full_like(maps, 1e-4)),
+    ]:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        np.save(path, m)
+    manager.path_to_binary_mask.parent.mkdir(parents=True, exist_ok=True)
+    config.landscape.write_map(manager.path_to_binary_mask, np.ones(npix))
+
+    res = parametric_separater.weighted_comp_sep(manager, config, id_sim=0)
+    np.testing.assert_allclose(res.x, [BETA_D, BETA_S], rtol=1e-4)
+    np.testing.assert_allclose(res.A_maxL, A, rtol=1e-4)
 
 
 # --- simulation (pysm3) vs component separation (fgbuster) --------------------
