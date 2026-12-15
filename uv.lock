@@ -504,7 +504,7 @@ wheels = [
 [[package]]
 name = "fgbuster"
 version = "2.0.0"
-source = { git = "https://github.com/fgbuster/fgbuster.git?rev=3979a24d5134dbe4554ef21f461cad721dacedde#3979a24d5134dbe4554ef21f461cad721dacedde" }
+source = { git = "https://github.com/fgbuster/fgbuster.git?rev=5b185a42639d7de523ad78deb24afad8b7feecaf#5b185a42639d7de523ad78deb24afad8b7feecaf" }
 dependencies = [
     { name = "astropy" },
     { name = "cmbdb" },
@@ -1252,7 +1252,7 @@ requires-dist = [
     { name = "camb", specifier = ">=2.0.0" },
     { name = "ducc0", specifier = ">=0.41.0" },
     { name = "emcee", specifier = ">=3.1.6" },
-    { name = "fgbuster", git = "https://github.com/fgbuster/fgbuster.git?rev=3979a24d5134dbe4554ef21f461cad721dacedde" },
+    { name = "fgbuster", git = "https://github.com/fgbuster/fgbuster.git?rev=5b185a42639d7de523ad78deb24afad8b7feecaf" },
     { name = "getdist", specifier = ">=1.7.6" },
     { name = "healpy", specifier = ">=1.19.0" },
     { name = "matplotlib", specifier = ">=3.8" },
