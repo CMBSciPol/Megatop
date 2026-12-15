@@ -206,7 +206,6 @@ def main():
     if rank != 0:
         return
 
-    manager.dump_config()
     manager.create_output_dirs(config.map_sim_pars.n_sim, config.noise_sim_pars.n_sim)
 
     n_sim_noise = config.noise_sim_pars.n_sim

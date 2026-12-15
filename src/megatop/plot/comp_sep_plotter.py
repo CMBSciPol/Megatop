@@ -108,7 +108,6 @@ def main():
     else:
         config = Config.load_yaml(args.config)
     manager = DataManager(config)
-    manager.dump_config()
 
     n_sim_sky = config.map_sim_pars.n_sim
     if n_sim_sky == 0:

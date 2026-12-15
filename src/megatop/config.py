@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from enum import Enum, IntEnum
 from functools import cached_property
 from pathlib import Path
@@ -281,6 +282,9 @@ class MasksConfig(StrictModel):
     include_galactic: bool = False
     galactic_mask_name: str = "galactic_mask"
     gal_key: ValidPlanckGalKey | None = None
+    input_galactic_mask: Path | None = None
+    """Local copy of the Planck `HFI_Mask_GalPlane-apo0_2048_R2.00.fits` file (field picked
+    by `gal_key`). If None, the file is downloaded into the astropy cache."""
 
     include_sources: bool = False
     input_sources_mask: Path | None = None
@@ -585,13 +589,19 @@ class Config(StrictModel):
     def dump_yaml(self, path: str | Path) -> None:
         """Dump the config to a YAML file.
 
-        The '.yaml' suffix is automatically added if not already present.
+        The '.yaml' suffix is automatically added if not already present. The write is atomic
+        (temporary file + rename), so concurrent readers and writers never see a partial file.
         """
         filename = Path(path).with_suffix(".yaml")
         filename.parent.mkdir(parents=True, exist_ok=True)
-        filename.write_text(
-            yaml.safe_dump(self.model_dump(mode="json", exclude_none=True), sort_keys=False)
-        )
+        text = yaml.safe_dump(self.model_dump(mode="json", exclude_none=True), sort_keys=False)
+        # unique temp name: concurrent writers of the same file must not share it
+        tmp = filename.with_name(f".{filename.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            tmp.write_text(text)
+            tmp.replace(filename)
+        finally:
+            tmp.unlink(missing_ok=True)
 
     @classmethod
     def get_example(cls) -> Config:
