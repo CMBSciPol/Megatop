@@ -18,8 +18,8 @@ if TYPE_CHECKING:
 __all__ = [
     "SO_NOMINAL",
     "CAMBCosmoPars",
-    "Config",
     "CompSepConfig",
+    "Config",
     "DataDirsConfig",
     "FiducialCMBConfig",
     "GeneralConfig",
@@ -29,12 +29,13 @@ __all__ = [
     "MasksConfig",
     "NoiseSimConfig",
     "OutputDirsConfig",
+    "PassbandConfig",
     "PlotsConfig",
     "PreProcessingConfig",
     "V3Noise",
     "V3Sensitivity",
-    "ValidPlanckGalKey",
     "ValidExperimentConfig",
+    "ValidPlanckGalKey",
 ]
 
 
@@ -200,6 +201,12 @@ class MapSetConfig(StrictModel):
     obsmat_path: Path | None = None
     TF_path: Path | None = None
     passband_filename: str = ""
+    """IPAC table (``bandpass_frequency`` in GHz, ``bandpass_weight``) in
+    ``data_dirs.root / data_dirs.passbands``. Weights are the response to a signal in
+    Jy/sr (power units), the convention shared by pysm3 and the component separation."""
+    passband_tophat_width: float | None = None
+    """Fractional width of a top-hat passband centred on ``freq_tag`` (flat in power
+    units), used instead of ``passband_filename``."""
     nhits_map_path: SONominalKey | Path | None = None
     """Hit-count map. ``"SO_nominal"`` downloads the SO nominal SAT hitmap.
     Assumed to be in equatorial (celestial) coordinates, like all pipeline products."""
@@ -219,6 +226,18 @@ class MapSetConfig(StrictModel):
                 "Need to give either a depth map or a nhits_map (which can be SO_nominal) "
                 "for MapSetConfig in config."
             )
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def passband_file_or_tophat(self):
+        if self.passband_tophat_width is None:
+            return self
+        if self.passband_filename:
+            msg = f"Map set '{self.name}': give either passband_filename or passband_tophat_width, not both."
+            raise ValueError(msg)
+        if not 0 < self.passband_tophat_width < 2:
+            msg = f"Map set '{self.name}': passband_tophat_width must be in (0, 2), got {self.passband_tophat_width}."
             raise ValueError(msg)
         return self
 
@@ -424,7 +443,8 @@ class MapSimConfig(StrictModel):
     TF_n_sim: int = 1
     """Number of simulation generated for the TF computation."""
     passband_int: bool = False
-    """If True, sky maps will be integrated over the passbands provided in the map_sets. Passbands will also be included in the SED computation in the component separation."""
+    """If True, sky maps are integrated over the passbands of the map_sets. The component
+    separation uses its own flag, ``parametric_sep_pars.passband_int``."""
 
     @field_validator("sky_model")
     @classmethod
@@ -503,6 +523,17 @@ class Cl2rConfig(StrictModel):
     """Maximum multipole ell used in the cosmological analysis."""
 
 
+class PassbandConfig(StrictModel):
+    n_samples: int | None = Field(default=None, ge=2)
+    """Optional. If set, every passband (file or top-hat) is linearly interpolated onto this
+    many evenly spaced frequencies, after trimming its tails (see ``trim_threshold``), e.g. to
+    cap the cost of finely sampled bands. By default (None) the passbands are used as they
+    are; they need not have the same number of samples."""
+    trim_threshold: float = Field(default=1e-4, ge=0, lt=1)
+    """Before resampling, drop the tails where the weight is below this fraction of its
+    maximum (keeping one sample on each side). Only used when ``n_samples`` is set."""
+
+
 class Config(StrictModel):
     """Class holding the global configuration for Megatop."""
 
@@ -519,6 +550,7 @@ class Config(StrictModel):
     map_sim_pars: MapSimConfig = Field(default_factory=MapSimConfig)
     noise_sim_pars: NoiseSimConfig = Field(default_factory=NoiseSimConfig)
     cl2r_pars: Cl2rConfig = Field(default_factory=Cl2rConfig)
+    passband_pars: PassbandConfig = Field(default_factory=PassbandConfig)
 
     @model_validator(mode="after")
     def frequencies_and_beams_have_same_length(self):
@@ -531,10 +563,10 @@ class Config(StrictModel):
     def passband_int_requires_passband_filename(self):
         if self.map_sim_pars.passband_int or self.parametric_sep_pars.passband_int:
             for map_set in self.map_sets:
-                if not map_set.passband_filename:
+                if not map_set.passband_filename and map_set.passband_tophat_width is None:
                     msg = (
-                        f"Map set '{map_set.name}' requires a non-empty passband_filename "
-                        "because passband_int=True."
+                        f"Map set '{map_set.name}' requires a passband_filename or a "
+                        "passband_tophat_width because passband_int=True."
                     )
                     raise ValueError(msg)
         return self

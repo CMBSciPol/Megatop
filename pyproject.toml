@@ -99,7 +99,7 @@ docs = [
 
 [tool.uv.sources]
 # Non-uv installs follow the git URL in `dependencies`; uv pins the commit for reproducible/lowest-direct resolution.
-fgbuster = { git = "https://github.com/fgbuster/fgbuster.git", rev = "3979a24d5134dbe4554ef21f461cad721dacedde" }
+fgbuster = { git = "https://github.com/fgbuster/fgbuster.git", rev = "5b185a42639d7de523ad78deb24afad8b7feecaf" }
 
 [tool.ruff]
 fix = true            # autofix issues when possible
