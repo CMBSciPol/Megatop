@@ -629,7 +629,8 @@ def megabuster_comp_sep(
     res_low = None
     first_guess_highres = first_guess
     do_minimization_highres = True
-
+    print("degraded_nside :", degraded_nside)
+    
     if degraded_nside is not None and degraded_nside != config.nside:
         binary_mask_low = {
             exp: degrade_mask(binary_mask[exp], degraded_nside) for exp in experiments
@@ -674,7 +675,6 @@ def megabuster_comp_sep(
             obsmat_operator_rhs=obsmat_operator_rhs,
             use_calibration_matrix = megabuster_options["use_calibration_matrix"],
             use_obsmat = megabuster_options["use_obsmat"],
-            # copie : perform_compsep vide ce dictionnaire avec pop()
             angles_prior_dict = copy.deepcopy(angles_prior_dict),
             angles_names = angles_names,
             use_preconditioner_diag=megabuster_options["use_preconditioner_diag"],
@@ -703,50 +703,6 @@ def megabuster_comp_sep(
         # À config.nside : pas de minimisation, on applique les paramètres estimés
         first_guess_highres = estimated_params
         do_minimization_highres = False
-
-    if megabuster_options["use_beam_operator"]:
-        #res = mb.Back_BO.perform_compsep(
-        #res = mb.beam_compsep.perform_compsep(
-        res = mb.compsep.perform_compsep(
-            config,
-            manager,
-            first_guess_params=first_guess_highres,  # {"beta_dust": np.array(1.54), "beta_pl": np.array(-3.0)},
-            fixed_params={"temp_dust": 20.0},
-            sky_map=freq_maps_preprocessed_QU_masked,
-            real_sky_map=real_freq_maps_preprocessed_QU_masked,
-            frequencies=np.array(config.frequencies),
-            invN_matrix=invN_matrix,
-            real_invN_matrix=real_invN_matrix,
-            do_minimization=do_minimization_highres,
-            binary_mask=binary_mask,
-            #binary_mask=None,
-            obs_mat_operator=None,
-            obsmat_operator_rhs=obsmat_operator_rhs,
-            use_calibration_matrix = megabuster_options["use_calibration_matrix"],
-            use_obsmat = megabuster_options["use_obsmat"],
-            angles_prior_dict = copy.deepcopy(angles_prior_dict),
-            angles_names = angles_names,
-            use_preconditioner_diag=megabuster_options["use_preconditioner_diag"],
-            use_preconditioner_pinv=megabuster_options["use_preconditioner_pinv"],
-            central_freq_op=central_freq_op,
-            matrix_precond=matrix_precond,
-            solver_name=solver_name,
-            dictionary_parameters_minimization=dict_parameters_minimization,
-            dictionary_parameters_CG={
-                "max_steps_CG": megabuster_options["max_steps_CG"],
-                "tol_CG": megabuster_options["tol_CG"],
-            },
-            ordering_parameter=ordering_pars+angles_names,
-            ordering_component=components,
-            dust_nu0=150.0,
-            synchrotron_nu0=150.0,
-            # components_list=components, #TODO: For future when no_synch options is merged in megabuster
-            use_hessienne = megabuster_options["use_hessienne"] and res_low is None,
-            use_hmc = megabuster_options["use_hmc"] and res_low is None,
-            n_warm = megabuster_options["n_warm"],
-            n_samples = megabuster_options["n_samples"],
-            use_bandpass = config.parametric_sep_pars.use_bandpass,
-        )
     else:
         res = mb.compsep.perform_compsep(
             config,
@@ -798,58 +754,6 @@ def megabuster_comp_sep(
         res.mc_samples = res_low.mc_samples
         del res_low
 
-
-    if config.map2cl_pars.DEBUG_cut_scales and not apply_before_paramestimation:
-        # I'm keeping this in for now until we have full confirmation that the Obs(noise_1/f) is correct
-        logger.warning("TEST: Applying smooth cut at large scales to component maps")
-        logger.warning("TEST: DOING IT AFTER PARAM ESTIMATION")
-        logger.warning("TO BE DEPRECATED")
-        logger.warning("TO BE DEPRECATED")
-        logger.warning("TO BE DEPRECATED")
-
-        cut_array = get_smooth_scale_cut(30, 1, lmax=3 * config.nside)
-        freq_maps_cut = cut_map_scales(freq_maps_preprocessed, cut_array, config.nside)
-        freq_maps_preprocessed_QU_masked_cut = freq_maps_cut[:, 1:].copy()
-        for i_m, map_set in enumerate(config.map_sets):
-            _ = mask.apply_binary_mask(
-                freq_maps_preprocessed_QU_masked_cut[i_m], binary_mask[map_set.exp_tag], unseen=False
-            )
-
-        res_first_guess = (
-            {"beta_dust": res.x[0], "beta_pl": res.x[1]}
-            if config.parametric_sep_pars.include_synchrotron
-            else {"beta_dust": res.x[0]}
-        )
-        res_cut = mb.compsep.perform_compsep(
-            first_guess_params=res_first_guess,  # {"beta_dust": res.x[0], "beta_pl": res.x[1]},
-            fixed_params={"temp_dust": 20.0},
-            sky_map=freq_maps_preprocessed_QU_masked_cut,
-            real_sky_map=real_freq_maps_preprocessed_QU_masked,
-            frequencies=np.array(config.frequencies),
-            invN_matrix=invN_matrix,
-            real_invN_matrix=real_invN_matrix,
-            do_minimization=False,
-            binary_mask=binary_mask,
-            obs_mat_operator=None,
-            obsmat_operator_rhs=obsmat_operator_rhs,
-            use_preconditioner_diag=megabuster_options["use_preconditioner_diag"],
-            use_preconditioner_pinv=megabuster_options["use_preconditioner_pinv"],
-            central_freq_op=central_freq_op,
-            matrix_precond=matrix_precond,
-            dictionary_parameters_minimization=dict_parameters_minimization,
-            dictionary_parameters_CG={
-                "max_steps_CG": megabuster_options["max_steps_CG"],
-                "tol_CG": megabuster_options["tol_CG"],
-            },
-            ordering_parameter=ordering_pars,
-            ordering_component=components,
-            dust_nu0=150.0,
-            synchrotron_nu0=150.0,
-            is_noise_map = False,
-            use_bandpass = config.parametric_sep_pars.use_bandpass,
-        )
-        res.s = res_cut.s
-
     logger.info(f"Success: {res.success} -> {res.message}")
     logger.info(f"Spectral parameters {res.params} -> {res.x}")
     timer.stop("do-compsep")
@@ -890,9 +794,6 @@ def megabuster_comp_sep(
         logger.info(f"Propagating true noise with estimated params: {estimated_params}")
 
         compsep_func = (
-            #mb.beam_compsep.perform_compsep
-            #if megabuster_options["use_beam_operator"]
-            #else mb.compsep.perform_compsep
             mb.compsep.perform_compsep
         )
         with Timer("compsep-true-noise"):
@@ -1040,18 +941,24 @@ def _child_entrypoint(args, queue, gpu_id=None):
 
 def compsep_and_save_isolated(*args, gpu_id=None):
     import os
+    import queue as _queue
     ctx = mp.get_context("spawn")
-    # Remove MPI-related env vars so the spawned child process doesn't
-    # try to join the parent's MPI world (causes a silent hang under mpirun).
     env_backup = os.environ.copy()
     for key in list(os.environ.keys()):
-        if key.startswith(("OMPI_", "PMIX_", "PMI_")):
+        if key.startswith(("OMPI_", "PMIX_", "PMI_", "SLURM_")):   # <-- SLURM_ manquait
             del os.environ[key]
 
     queue = ctx.Queue()
     p = ctx.Process(target=_child_entrypoint, args=(args, queue, gpu_id))
     p.start()
-    status, payload = queue.get()
+    while True:
+        try:
+            status, payload = queue.get(timeout=30)
+            break
+        except _queue.Empty:
+            if not p.is_alive():
+                status, payload = "err", f"Le processus fille est mort sans message (exitcode={p.exitcode})"
+                break
     p.join()
 
     os.environ.clear()

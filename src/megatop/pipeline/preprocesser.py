@@ -211,11 +211,11 @@ def preprocess_real_map(
     #        )
     if not use_harmonic:
         freq_maps_convolved = np.array(input_maps, dtype="float64")
-        freq_maps_convolved = bandlimit_maps(
-                    nside=config.nside,
-                    freq_maps=input_maps,
-                    lmax=config.lmax,
-                )
+        #freq_maps_convolved = bandlimit_maps(
+        #            nside=config.nside,
+        #            freq_maps=input_maps,
+        #            lmax=config.lmax,
+        #        )
         if mask_output:
             experiments = set(m.exp_tag for m in config.map_sets)
             binary_mask = {exp: hp.read_map(str(manager.path_to_binary_mask(exp)).replace(".fits", "_thr1e-6.fits")) for exp in experiments}

@@ -288,7 +288,7 @@ class PreProcessingConfig(StrictModel):
     DEBUGskippreproc: bool = False
     correct_for_TF: bool = False
     sum_TF_column: bool = True
-    use_real_beams: bool = False
+    use_real_beams: bool = True
 
 
 class NoiseCovmatConfig(StrictModel):
@@ -485,7 +485,7 @@ class NoiseSimConfig(StrictModel):
         default_factory=lambda: {"SO": SOConfig()}
     )
     DEBUG_save_TRUEnoise_simulations: bool = False
-    split_AB: bool = True
+    split_AB: bool = False
     """If True, generate two independent sets A and B of ``n_sim`` noise realisations each
     (``2 * n_sim`` in total, all in the same ``noise_maps`` folder).
 

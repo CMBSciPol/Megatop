@@ -121,11 +121,11 @@ def _real_preprocess_noise_maps(config: Config, manager: DataManager, id_real: i
     #        ]
     #    )
 
-    noise_freq_maps = bandlimit_maps(
-        nside=config.nside,
-        freq_maps=noise_freq_maps,
-        lmax=config.lmax,
-    )
+    #noise_freq_maps = bandlimit_maps(
+    #    nside=config.nside,
+    #    freq_maps=noise_freq_maps,
+    #    lmax=config.lmax,
+    #)
     return noise_freq_maps
 
 def _harmonic_nl_contrib(

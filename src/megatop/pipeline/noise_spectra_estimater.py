@@ -39,7 +39,7 @@ def init_workspace(config: Config, manager: DataManager):
     nmt_bins = load_nmt_binning(manager)
 
     # use_beam = config.parametric_sep_pars.megabuster_options.use_beam_operator
-    use_beam = False
+    use_beam = True
 
     if use_beam:
         effective_beam_CMB = get_common_wpix(config.nside, config.lmax)
@@ -101,7 +101,7 @@ def run_isolated(func, *args, poll_seconds: float = 5.0):
     # le monde MPI du parent (blocage silencieux sous mpirun).
     env_backup = os.environ.copy()
     for key in list(os.environ):
-        if key.startswith(("OMPI_", "PMIX_", "PMI_")):
+        if key.startswith(("OMPI_", "PMIX_", "PMI_", "SLURM_")):
             del os.environ[key]
     try:
         q = ctx.Queue()
@@ -143,6 +143,7 @@ def _compute_noise_sum(
     effective_beam_CMB,
     id_sim_sky: int | None,
     realisations: list[int],
+    start_noise: int = 0,
 ):
     workspace_nmt = _load_workspace(workspace_path)
 
@@ -303,10 +304,37 @@ def _compute_noise_sum(
 
     sum_noise_spectra = {}
 
+    # Noise_CMB x Noise_CMB : déconvolué du beam cible effectif (spaghetti) de la compsep,
+    # exactement comme CMBxCMB dans map_to_cl. Workspace construit au premier passage
+    # (target_beam_effective.npy est écrit par compsep.py).
+    tb_path = manager.path_to_spectra_plots / "target_beam_effective.npy"
+    workspace_cmb, beam_cmb = None, None
+
+    # Chaque réalisation calculée est sauvée (et écrase l'ancienne) dès qu'elle est finie.
+    # Reprise EXPLICITE avec --start_noise N : les réalisations < N sont relues sur disque
+    # (celles du run interrompu), les réalisations >= N sont recalculées. Sans --start_noise, tout est recalculé.
+    real_dir = Path(manager.get_path_to_noise_spectra(id_sim_sky)) / "realisations"
+    real_dir.mkdir(parents=True, exist_ok=True)
+
     for id_realisation in realisations:
         MemoryUsage(f"sim {id_sim_sky} / real {id_realisation} ")
         id_real = None if n_sim_noise is None else id_realisation
         logger.info(f"id_realisation = {id_real}")
+
+        fname_real = real_dir / f"noise_Cls_real{int(id_realisation):04d}.npz"
+        if id_realisation < start_noise:
+            if not fname_real.exists():
+                raise FileNotFoundError(
+                    f"--start_noise {start_noise} : la réalisation {id_realisation} n'a pas été sauvée ({fname_real})"
+                )
+            with np.load(fname_real) as f:
+                for key in f.files:
+                    val = np.asarray(f[key])
+                    if key not in sum_noise_spectra:
+                        sum_noise_spectra[key] = np.zeros_like(val)
+                    sum_noise_spectra[key] += val
+            logger.info(f"Réalisation {id_realisation} < start_noise : relue dans {fname_real}")
+            continue
 
         if config.noise_sim_pars.DEBUG_save_TRUEnoise_simulations:
             path_true_preproc_noise_maps = manager.get_path_to_preprocessed_TRUE_noise_maps(
@@ -411,6 +439,37 @@ def _compute_noise_sum(
             inverse_effective_transfer_function=inverse_normalized_Cl_effective_TF,
         )
 
+        if workspace_cmb is None and tb_path.exists():
+            b_cmb = np.load(tb_path)[0][: config.lmax + 1]
+            beam_cmb = b_cmb * get_common_wpix(config.nside, config.lmax)
+            logger.info(f"Noise_CMBxNoise_CMB déconvolué du beam cible effectif lu dans {tb_path}")
+            workspace_cmb = initialize_nmt_workspace(
+                nmt_bins=nmt_bins,
+                analysis_mask=analysis_mask,
+                beam=beam_cmb,
+                purify_e=config.map2cl_pars.purify_e,
+                purify_b=config.map2cl_pars.purify_b,
+                n_iter=config.map2cl_pars.n_iter_namaster,
+                lmax=config.lmax,
+            )
+        if workspace_cmb is not None:
+            noise_Cls["Noise_CMBxNoise_CMB"] = compute_auto_cross_cl_from_maps_dict(
+                maps_dict={"Noise_CMB": noise_comp_dict["Noise_CMB"]},
+                analysis_mask=analysis_mask,
+                workspace=workspace_cmb,
+                beam=beam_cmb,
+                n_iter=config.map2cl_pars.n_iter_namaster,
+                lmax=config.lmax,
+                purify_b=config.map2cl_pars.purify_b,
+                purify_e=config.map2cl_pars.purify_e,
+            )["Noise_CMBxNoise_CMB"]
+        else:
+            logger.warning(f"{tb_path} absent : Noise_CMBxNoise_CMB non déconvolué du beam cible")
+
+        tmp_real = fname_real.with_name(f"{fname_real.stem}.{os.getpid()}.tmp.npz")
+        np.savez(tmp_real, **{k: np.asarray(v) for k, v in noise_Cls.items()})
+        os.replace(tmp_real, fname_real)                  # fichier complet ou absent, jamais à moitié
+
         for key, val in noise_Cls.items():
             val = np.asarray(val)
             if key not in sum_noise_spectra:
@@ -436,6 +495,8 @@ def noise_spectra_estimator(
     effective_beam_CMB,
     id_sim_sky: int | None = None,
     chunk_size: int = 10,
+    start_noise: int = 0,
+    n_noise: int | None = None,
 ):
     comm, rank, size = get_world()
     root = 0
@@ -461,7 +522,11 @@ def noise_spectra_estimator(
         # de ciel ensuite (aggregate_mean_noise_spectra).
         all_realisations = np.array([noise_pars.ids_B[id_sim_sky]])
     else:
-        all_realisations = np.arange(n_sim_noise)
+        # --n_noise N : moyenne sur les réalisations 0 à N-1 seulement
+        n_use = n_sim_noise if n_noise is None else min(n_noise, n_sim_noise)
+        all_realisations = np.arange(n_use)
+        if rank == root:
+            logger.info(f"Spectres de bruit moyennés sur les réalisations 0 à {n_use - 1} ({n_use} réalisations)")
     int_n_sim_noise = len(all_realisations)
     # La répartition se fait ICI : dans la fille, get_world() verrait size=1.
     rank_realisations = np.array_split(all_realisations, size)[rank]
@@ -483,6 +548,7 @@ def noise_spectra_estimator(
                 effective_beam_CMB,
                 id_sim_sky,
                 chunk.tolist(),
+                start_noise,
             )
             if partial_sum is None:  # résultats compsep absents
                 failed = True
@@ -931,6 +997,10 @@ def main():
     )
     parser.add_argument("--start_sim", type=int, default=0,
                         help="indice de la première simu de ciel à traiter")
+    parser.add_argument("--n_noise", type=int, default=None,
+                        help="nombre de réalisations de bruit à moyenner (0 à n_noise-1) ; défaut : toutes")
+    parser.add_argument("--start_noise", type=int, default=0,
+                        help="première réalisation de BRUIT à recalculer ; les précédentes sont relues sur disque")
     parser.add_argument("--analytic_only", action="store_true",
                         help="calcule seulement le bruit analytique, sans la boucle MC")
     parser.add_argument("--compare", action="store_true",
@@ -982,6 +1052,8 @@ def main():
         workspace_path=workspace_path,
         effective_beam_CMB=effective_beam_CMB,
         chunk_size=args.chunk_size,
+        start_noise=args.start_noise,
+        n_noise=args.n_noise,
     )
 
     if args.analytic_only:

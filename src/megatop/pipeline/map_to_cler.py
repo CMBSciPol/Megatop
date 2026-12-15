@@ -47,7 +47,7 @@ def spectra_estimation(manager: DataManager, config: Config, id_sim: int):
     #print('Use real beams ?', config.pre_proc_pars.use_real_beam)
 
     #use_beam = config.parametric_sep_pars.megabuster_options.use_beam_operator
-    use_beam = False
+    use_beam = True
 
     if use_beam:
     #if config.pre_proc_pars.use_real_beams:
@@ -151,6 +151,38 @@ def spectra_estimation(manager: DataManager, config: Config, id_sim: int):
             purify_e=config.map2cl_pars.purify_e,
             inverse_effective_transfer_function=inverse_normalized_Cl_effective_TF,
         )
+
+        # --- CMB x CMB : déconvolution du beam cible effectif (spaghetti) de la compsep ---
+        # Le CMB sortie compsep est lissé par B_cmb(l) (target_beam_effective.npy, écrit par compsep.py).
+        # Workspace dédié dont le beam vaut B_cmb(l) x fenêtre de pixel : NaMaster déconvolue exactement, l par l.
+        # Les autres spectres (Dust, Synch, croisés) restent déconvolués de la seule fenêtre de pixel.
+        tb_path = manager.path_to_spectra_plots / "target_beam_effective.npy"
+        if tb_path.exists():
+            b_cmb = np.load(tb_path)[0][: config.lmax + 1]
+            beam_cmb = b_cmb * get_common_wpix(config.nside, config.lmax)
+            logger.info(f"CMBxCMB déconvolué du beam cible effectif lu dans {tb_path}")
+            workspace_cmb = initialize_nmt_workspace(
+                nmt_bins=nmt_bins,
+                analysis_mask=analysis_mask,
+                beam=beam_cmb,
+                purify_e=config.map2cl_pars.purify_e,
+                purify_b=config.map2cl_pars.purify_b,
+                n_iter=config.map2cl_pars.n_iter_namaster,
+                lmax=config.lmax,
+            )
+            cls_cmb = compute_auto_cross_cl_from_maps_dict(
+                maps_dict={"CMB": comp_maps[0]},
+                analysis_mask=analysis_mask,
+                workspace=workspace_cmb,
+                beam=beam_cmb,
+                n_iter=config.map2cl_pars.n_iter_namaster,
+                lmax=config.lmax,
+                purify_b=config.map2cl_pars.purify_b,
+                purify_e=config.map2cl_pars.purify_e,
+            )
+            all_Cls["CMBxCMB"] = cls_cmb["CMBxCMB"]
+        else:
+            logger.warning(f"{tb_path} absent : CMBxCMB non déconvolué du beam cible")
 
     # Limiting the output to the desired l range
     bin_index_lminlmax = np.load(manager.path_to_binning, allow_pickle=True)["bin_index_lminlmax"]

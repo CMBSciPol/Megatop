@@ -6,10 +6,17 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from megatop import Config, DataManager
-from megatop.utils import logger, mask
+from megatop.pipeline.mocker import get_cmb
+from megatop.utils import logger, mask, mock
 from megatop.utils.binning import load_nmt_binning
 from megatop.utils.mock import get_Cl_CMB_model_from_manager
 from megatop.utils.plot import plot_all_Cls, plot_all_Cls_diff, freq_maps_plotter
+from megatop.utils.spectra import (
+    compute_auto_cross_cl_from_maps_dict,
+    get_common_wpix,
+    initialize_nmt_workspace,
+    limit_namaster_output,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -430,6 +437,368 @@ def plot_all_spectra(manager, config, sims):
     plt.close(fig_BB_debiased_diff)
 
 
+def plot_relative_bias(manager, config, sims):
+    """Différence relative moyenne : <C_debiaise> / C_modele - 1, en EE et BB.
+
+    Barre d'erreur : std / sqrt(N) entre simus si N > 1,
+    sinon variance cosmique + bruit (formule analytique) / C_modele.
+    """
+    plot_dir = manager.path_to_spectra_plots
+    plot_dir.mkdir(parents=True, exist_ok=True)
+
+    binning_info = np.load(manager.path_to_binning, allow_pickle=True)
+    ell = binning_info["bin_centre_lminlmax"]
+    nmt_bins = load_nmt_binning(manager)
+    model = nmt_bins.bin_cell(get_Cl_CMB_model_from_manager(manager)[:, : config.lmax + 1])[
+        :, binning_info["bin_index_lminlmax"]
+    ]
+
+    deb, noise_all = [], []
+    for id_sim in sims:
+        cls = np.load(manager.get_path_to_spectra_cross_components(id_sim), allow_pickle=True)["CMBxCMB"]
+        noise = np.load(manager.get_path_to_noise_spectra_cross_components(id_sim), allow_pickle=True)[
+            "Noise_CMBxNoise_CMB"
+        ]
+        deb.append(cls - noise)
+        noise_all.append(noise)
+    deb = np.array(deb)                                      # (n_sims, 4, n_bins)
+    noise_mean = np.mean(noise_all, axis=0)
+    n = len(sims)
+
+    experiments = set(m.exp_tag for m in config.map_sets)
+    analysis_mask = np.zeros(hp.nside2npix(config.nside))
+    for exp in experiments:
+        analysis_mask = np.maximum(analysis_mask, hp.read_map(manager.path_to_analysis_mask(exp)))
+    fsky = mask.fsky_dof(analysis_mask)
+    knox = np.sqrt(2 / ((2 * ell + 1) * config.map2cl_pars.delta_ell) / fsky)
+
+    lmax_cosmo = config.cl2r_pars.lmax_cosmo_analysis or config.lmax
+    # indices : spectres mesurés (EE, EB, BE, BB) = 0, 1, 2, 3 ; modèle (TT, EE, BB, TE, EB, ...) : EE=1, BB=2, EB=4
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4.5), sharex=True)
+    for ax, (name, k, km) in zip(axes, [("EE", 0, 1), ("BB", 3, 2)]):
+        mod = np.where(model[km] != 0, model[km], np.nan)   # bins où le modèle est nul : pas de rapport
+        if np.all(np.isnan(mod)):
+            logger.warning(f"[biais relatif {name}] modèle identiquement nul : panneau ignoré")
+            ax.set_title(f"CMB {name} : modèle nul, pas de biais relatif")
+            continue
+        rel = deb[:, k] / mod - 1                            # (n_sims, n_bins)
+        mean = rel.mean(axis=0)
+        if n > 1:
+            err = rel.std(axis=0, ddof=1) / np.sqrt(n)
+            lab_err = r"$\sigma_{\rm sims}/\sqrt{N}$"
+        else:
+            err = np.abs((model[km] + noise_mean[k]) * knox / mod)
+            lab_err = "variance cosmique + bruit"
+        ax.errorbar(
+            ell, mean, yerr=err, fmt="o-", ms=3, capsize=2,
+            label=rf"$\langle C_\ell^{{\rm debiaise}}\rangle / C_\ell^{{\rm modele}} - 1$ ({n} simu(s), barre : {lab_err})",
+        )
+        ax.axhline(0, color="k", lw=0.8)
+        ax.axvline(lmax_cosmo, color="gray", ls=":", lw=1, label=rf"$\ell_{{max}}^{{cosmo}}={lmax_cosmo}$")
+        ax.set_xscale("log")
+        ax.set_xlabel(r"$\ell$")
+        ax.set_title(f"CMB {name} : différence relative au modèle")
+        ax.legend(fontsize=7)
+        ok = (ell <= lmax_cosmo) & np.isfinite(mean) & np.isfinite(err) & (err > 0)
+        logger.info(
+            f"[biais relatif {name}] moyenne pondérée sur l <= {lmax_cosmo} : "
+            f"{np.sum((mean / err**2)[ok]) / np.sum((1 / err**2)[ok]):+.3e}"
+        )
+    axes[0].set_ylabel("différence relative")
+    fig.tight_layout()
+    fig.savefig(plot_dir / "allskysims_CMB_relative_bias.png", dpi=150)
+    plt.close(fig)
+    logger.info(f"Différence relative : {plot_dir / 'allskysims_CMB_relative_bias.png'}")
+
+
+def plot_all_spectra_EB_BE(manager, config, sims):
+    """Mêmes plots que plot_all_spectra / plot_all_noise_spectra, pour EB et BE.
+
+    Pour chaque spectre : bruité, bruit, débiaisé (+ modèle) et débiaisé - modèle avec barres.
+    EB et BE peuvent être négatifs : axe y linéaire (symlog pour les spectres).
+    Barre analytique : sqrt(((C_EE+N_EE)(C_BB+N_BB) + C_EB^2) / ((2l+1) Delta_l f_sky)).
+    """
+    plot_dir = manager.path_to_spectra_plots
+    plot_dir.mkdir(parents=True, exist_ok=True)
+
+    binning_info = np.load(manager.path_to_binning, allow_pickle=True)
+    ell = binning_info["bin_centre_lminlmax"]
+    nmt_bins = load_nmt_binning(manager)
+    model = nmt_bins.bin_cell(get_Cl_CMB_model_from_manager(manager)[:, : config.lmax + 1])[
+        :, binning_info["bin_index_lminlmax"]
+    ]
+    model_EE, model_BB, model_EB = model[1], model[2], model[4]
+
+    cls_all, noise_all = [], []
+    for id_sim in sims:
+        cls_all.append(np.load(manager.get_path_to_spectra_cross_components(id_sim), allow_pickle=True)["CMBxCMB"])
+        noise_all.append(
+            np.load(manager.get_path_to_noise_spectra_cross_components(id_sim), allow_pickle=True)["Noise_CMBxNoise_CMB"]
+        )
+    cls_all, noise_all = np.array(cls_all), np.array(noise_all)         # (n_sims, 4, n_bins)
+    deb_all = cls_all - noise_all
+    noise_mean = noise_all.mean(axis=0)
+
+    experiments = set(m.exp_tag for m in config.map_sets)
+    analysis_mask = np.zeros(hp.nside2npix(config.nside))
+    for exp in experiments:
+        analysis_mask = np.maximum(analysis_mask, hp.read_map(manager.path_to_analysis_mask(exp)))
+    fsky = mask.fsky_dof(analysis_mask)
+    err_th = np.sqrt(
+        ((model_EE + noise_mean[0]) * (model_BB + noise_mean[3]) + model_EB**2)
+        / ((2 * ell + 1) * config.map2cl_pars.delta_ell * fsky)
+    )
+    lmax_cosmo = config.cl2r_pars.lmax_cosmo_analysis or config.lmax
+    cosmo_mask = ell <= lmax_cosmo
+
+    for name, k in [("EB", 1), ("BE", 2)]:
+        # --- spectres bruités, bruit, débiaisés ---
+        fig, axes = plt.subplots(1, 3, figsize=(17, 4.5), sharex=True)
+        for j in range(len(sims)):
+            axes[0].plot(ell, cls_all[j, k], color="darkblue", alpha=0.2,
+                         label=f"Estimated CMB {name} (noisy)" if j == 0 else None)
+            axes[1].plot(ell, noise_all[j, k], color="darkblue", alpha=0.2,
+                         label=f"Estimated Noise_CMB {name}" if j == 0 else None)
+            axes[2].plot(ell, deb_all[j, k], color="darkblue", alpha=0.2,
+                         label=f"Estimated CMB {name} noise debiased" if j == 0 else None)
+        axes[0].plot(ell, model_EB + noise_mean[k], "k--", label=f"CMB {name} model + mean noise")
+        axes[1].plot(ell, noise_mean[k], color="brown", label=f"Mean noise {name}")
+        axes[2].plot(ell, model_EB, "k--", label=f"CMB {name} model")
+        for ax, title in zip(axes, [f"CMB {name} spectra", f"Noise_CMB {name} spectra", f"CMB {name} debiased spectra"]):
+            ax.set_xscale("log")
+            ax.set_yscale("symlog", linthresh=1e-9)
+            ax.set_xlabel(r"$\ell$")
+            ax.set_title(title)
+            ax.legend(fontsize=7)
+        axes[0].set_ylabel(rf"$C_{{\ell}}^{{{name}}}$")
+        fig.tight_layout()
+        fig.savefig(plot_dir / f"allskysims_CMB_{name}_spectra.png")
+        plt.close(fig)
+
+        # --- débiaisé - modèle ---
+        diff = deb_all[:, k] - model_EB
+        mean_diff, std_diff = diff.mean(axis=0), diff.std(axis=0)
+        fig, ax = plt.subplots()
+        for j in range(len(sims)):
+            ax.plot(ell, diff[j], color="darkblue", alpha=0.2,
+                    label=f"Estimated CMB {name} noise debiased - model" if j == 0 else None)
+        ax.errorbar(ell, mean_diff, yerr=std_diff, color="brown", capsize=3,
+                    label=f"Mean and stddev of CMB {name} noise debiased - model")
+        ax.errorbar(ell, mean_diff, yerr=err_th, color="green", capsize=3,
+                    label=rf"<CMB {name} noise debiased> - model $\pm$ variance cosmique + bruit")
+        ax.axhline(0, color="black", linestyle="--", linewidth=1)
+        ax.axvline(lmax_cosmo, color="gray", linestyle=":", linewidth=1,
+                   label=rf"$\ell_{{max}}^{{cosmo}}={lmax_cosmo}$")
+        ylim = 3.0 * np.nanmax(np.abs(err_th[cosmo_mask]))
+        if np.isfinite(ylim) and ylim > 0:
+            ax.set_ylim(-ylim, ylim)
+        ax.set_xscale("log")
+        ax.set_xlabel(r"$\ell$")
+        ax.set_ylabel(rf"$C_{{\ell}}^{{{name}}}$")
+        ax.set_title(rf"CMB {name} spectra difference to model")
+        ax.legend(fontsize=7)
+        fig.savefig(plot_dir / f"allskysims_CMB_{name}_debiased_spectra_diff_to_model.png")
+        plt.close(fig)
+    logger.info(f"Plots EB / BE sauvés dans {plot_dir}")
+
+
+def plot_relative_diff_to_model(manager, config, sims):
+    """Version relative des plots "difference to model", un fichier par spectre (EE, EB, BE, BB) :
+    (C_debiaise - C_modele) / C_modele, même présentation que les plots absolus :
+    chaque simu en bleu clair, moyenne +- std entre simus (marron),
+    moyenne +- variance cosmique + bruit analytique (vert), tout divisé par C_modele.
+    """
+    plot_dir = manager.path_to_spectra_plots
+    plot_dir.mkdir(parents=True, exist_ok=True)
+
+    binning_info = np.load(manager.path_to_binning, allow_pickle=True)
+    ell = binning_info["bin_centre_lminlmax"]
+    nmt_bins = load_nmt_binning(manager)
+    model = nmt_bins.bin_cell(get_Cl_CMB_model_from_manager(manager)[:, : config.lmax + 1])[
+        :, binning_info["bin_index_lminlmax"]
+    ]
+    model_EE, model_BB, model_EB = model[1], model[2], model[4]
+
+    cls_all, noise_all = [], []
+    for id_sim in sims:
+        cls_all.append(np.load(manager.get_path_to_spectra_cross_components(id_sim), allow_pickle=True)["CMBxCMB"])
+        noise_all.append(
+            np.load(manager.get_path_to_noise_spectra_cross_components(id_sim), allow_pickle=True)["Noise_CMBxNoise_CMB"]
+        )
+    cls_all, noise_all = np.array(cls_all), np.array(noise_all)         # (n_sims, 4, n_bins)
+    deb_all = cls_all - noise_all
+    noise_mean = noise_all.mean(axis=0)
+
+    experiments = set(m.exp_tag for m in config.map_sets)
+    analysis_mask = np.zeros(hp.nside2npix(config.nside))
+    for exp in experiments:
+        analysis_mask = np.maximum(analysis_mask, hp.read_map(manager.path_to_analysis_mask(exp)))
+    fsky = mask.fsky_dof(analysis_mask)
+    dof = (2 * ell + 1) * config.map2cl_pars.delta_ell * fsky
+    err_abs = {
+        "EE": (model_EE + noise_mean[0]) * np.sqrt(2 / dof),
+        "BB": (model_BB + noise_mean[3]) * np.sqrt(2 / dof),
+        "EB": np.sqrt(((model_EE + noise_mean[0]) * (model_BB + noise_mean[3]) + model_EB**2) / dof),
+    }
+    err_abs["BE"] = err_abs["EB"]
+
+    lmax_cosmo = config.cl2r_pars.lmax_cosmo_analysis or config.lmax
+    cosmo_mask = ell <= lmax_cosmo
+
+    for name, k, mod in [("EE", 0, model_EE), ("BB", 3, model_BB)]:
+        mod = np.where(mod != 0, mod, np.nan)                          # bins où le modèle est nul : pas de rapport
+        if np.all(np.isnan(mod)):
+            logger.warning(f"[différence relative {name}] modèle identiquement nul : plot ignoré")
+            continue
+        rel = deb_all[:, k] / mod - 1                                   # (n_sims, n_bins)
+        mean_rel, std_rel = rel.mean(axis=0), rel.std(axis=0)
+        err_rel = err_abs[name] / np.abs(mod)
+
+        fig, ax = plt.subplots()
+        for j in range(len(sims)):
+            ax.plot(ell, rel[j], color="darkblue", alpha=0.2,
+                    label=f"(CMB {name} noise debiased - model) / model" if j == 0 else None)
+        ax.errorbar(ell, mean_rel, yerr=std_rel, color="brown", capsize=3,
+                    label=f"Mean and stddev of (CMB {name} noise debiased - model) / model")
+        ax.errorbar(ell, mean_rel, yerr=err_rel, color="green", capsize=3,
+                    label=rf"<(CMB {name} noise debiased - model) / model> $\pm$ variance cosmique + bruit")
+        ax.axhline(0, color="black", linestyle="--", linewidth=1)
+        ax.axvline(lmax_cosmo, color="gray", linestyle=":", linewidth=1,
+                   label=rf"$\ell_{{max}}^{{cosmo}}={lmax_cosmo}$")
+        ylim = 3.0 * np.nanmax(np.abs(err_rel[cosmo_mask]))
+        if np.isfinite(ylim) and ylim > 0:
+            ax.set_ylim(-ylim, ylim)
+        ax.set_xscale("log")
+        ax.set_xlabel(r"$\ell$")
+        ax.set_ylabel(rf"$(C_\ell^{{{name}}} - C_\ell^{{{name},\,\rm model}}) / C_\ell^{{{name},\,\rm model}}$")
+        ax.set_title(rf"CMB {name} relative difference to model")
+        ax.legend(fontsize=7)
+        fig.savefig(plot_dir / f"allskysims_CMB_{name}_debiased_spectra_reldiff_to_model.png")
+        plt.close(fig)
+    logger.info(f"Plots de différence relative (EE, BB) sauvés dans {plot_dir}")
+
+
+def plot_debiased_minus_true_realisation(manager, config, sims):
+    """C_debiaise - C_vrai, où C_vrai est le spectre de LA MÊME réalisation du CMB (même graine),
+    passée par le même NaMaster que map_to_cl. La variance cosmique disparaît : il ne reste
+    que le bruit résiduel (après débiaisage) et un éventuel biais de la compsep.
+
+    Vrai CMB traité EXACTEMENT comme la sortie de la compsep : get_cmb (même graine) + fenêtre de pixel
+    + coupure lmax, puis lissage par le beam cible effectif B_cmb(l) (target_beam_effective.npy), puis
+    NaMaster avec beam = B_cmb x fenêtre de pixel, comme CMBxCMB dans map_to_cl.
+    Barre verte : sqrt(2 (N^2 + 2 C N) / ((2l+1) Delta_l f_sky)), dispersion attendue du bruit résiduel.
+    """
+    plot_dir = manager.path_to_spectra_plots
+    plot_dir.mkdir(parents=True, exist_ok=True)
+
+    binning_info = np.load(manager.path_to_binning, allow_pickle=True)
+    ell = binning_info["bin_centre_lminlmax"]
+    bin_index = binning_info["bin_index_lminlmax"]
+    nmt_bins = load_nmt_binning(manager)
+
+    experiments = set(m.exp_tag for m in config.map_sets)
+    binary_mask = np.zeros(hp.nside2npix(config.nside), dtype=bool)
+    for exp in experiments:
+        binary_mask |= hp.read_map(manager.path_to_binary_mask(exp)).astype(bool)
+    analysis_mask = hp.read_map(manager.path_to_joint_analysis_mask)
+    tb_path = plot_dir / "target_beam_effective.npy"
+    if not tb_path.exists():
+        logger.error(f"[débiaisé - vrai] {tb_path} absent : impossible de traiter le vrai CMB comme la sortie")
+        return
+    b_cmb = np.load(tb_path)[0][: config.lmax + 1]
+    beam_wpix = b_cmb * get_common_wpix(config.nside, config.lmax)      # même beam que CMBxCMB dans map_to_cl
+    workspace = initialize_nmt_workspace(
+        nmt_bins=nmt_bins,
+        analysis_mask=analysis_mask,
+        beam=beam_wpix,
+        purify_e=config.map2cl_pars.purify_e,
+        purify_b=config.map2cl_pars.purify_b,
+        n_iter=config.map2cl_pars.n_iter_namaster,
+        lmax=config.lmax,
+    )
+
+    deb_all, true_all, noise_all = [], [], []
+    for id_sim in sims:
+        cls = np.load(manager.get_path_to_spectra_cross_components(id_sim), allow_pickle=True)["CMBxCMB"]
+        noise = np.load(manager.get_path_to_noise_spectra_cross_components(id_sim), allow_pickle=True)[
+            "Noise_CMBxNoise_CMB"
+        ]
+        cmb_true = get_cmb(manager, config, id_sim=id_sim if id_sim is not None else 0)
+        cmb_true = np.asarray(mock.beam_winpix_correction(config.nside, cmb_true, 0.0, config.lmax))[1:3]
+        # lissage par le beam cible effectif, comme la sortie de la compsep
+        alm_t = hp.map2alm([np.zeros_like(cmb_true[0]), cmb_true[0], cmb_true[1]],
+                           lmax=config.lmax, iter=3, pol=True)
+        alm_t = [hp.almxfl(a, b_cmb) for a in alm_t]
+        cmb_true = np.array(hp.alm2map(alm_t, config.nside, lmax=config.lmax, pol=True))[1:3]
+        cmb_true = mask.apply_binary_mask(cmb_true, binary_mask)
+        cls_true = compute_auto_cross_cl_from_maps_dict(
+            maps_dict={"True": cmb_true},
+            analysis_mask=analysis_mask,
+            workspace=workspace,
+            beam=beam_wpix,
+            n_iter=config.map2cl_pars.n_iter_namaster,
+            lmax=config.lmax,
+            purify_b=config.map2cl_pars.purify_b,
+            purify_e=config.map2cl_pars.purify_e,
+        )
+        cls_true = limit_namaster_output(cls_true, bin_index)["TruexTrue"]
+        deb_all.append(cls - noise)
+        true_all.append(cls_true)
+        noise_all.append(noise)
+        logger.info(f"[débiaisé - vrai] simu {id_sim} : spectre du vrai CMB calculé")
+    deb_all, true_all, noise_all = np.array(deb_all), np.array(true_all), np.array(noise_all)
+    n = len(sims)
+
+    fsky = mask.fsky_dof(analysis_mask)
+    dof = (2 * ell + 1) * config.map2cl_pars.delta_ell * fsky
+    lmax_cosmo = config.cl2r_pars.lmax_cosmo_analysis or config.lmax
+    cosmo_mask = ell <= lmax_cosmo
+
+    fig, axes = plt.subplots(2, 2, figsize=(12, 8), sharex=True)
+    for j, (name, k) in enumerate([("EE", 0), ("BB", 3)]):
+        diff = deb_all[:, k] - true_all[:, k]                      # (n_sims, n_bins)
+        c_true = true_all[:, k].mean(axis=0)
+        c_true_safe = np.where(c_true != 0, c_true, np.nan)
+        n_mean = noise_all[:, k].mean(axis=0)
+        err = np.sqrt(2 * (n_mean**2 + 2 * np.abs(c_true) * n_mean) / dof)
+        mean_diff = diff.mean(axis=0)
+        err_mean = err / np.sqrt(n)                                # barre sur la moyenne des simus
+        rel = diff / c_true_safe
+        mean_rel, err_rel = rel.mean(axis=0), err_mean / np.abs(c_true_safe)
+
+        for row, (y_all, y_mean, y_err, ylab) in enumerate([
+            (diff, mean_diff, err_mean, rf"$C_\ell^{{{name},\,\rm debiaise}} - C_\ell^{{{name},\,\rm vrai}}$"),
+            (rel, mean_rel, err_rel, rf"$(C_\ell^{{{name},\,\rm debiaise}} - C_\ell^{{{name},\,\rm vrai}}) / C_\ell^{{{name},\,\rm vrai}}$"),
+        ]):
+            ax = axes[row, j]
+            for i in range(n):
+                ax.plot(ell, y_all[i], color="darkblue", alpha=0.2, label="simus" if i == 0 else None)
+            ax.errorbar(ell, y_mean, yerr=y_err, color="green", capsize=3, fmt="o-", ms=3,
+                        label=rf"moyenne ({n} simu(s)) $\pm$ bruit résiduel attendu / $\sqrt{{N}}$")
+            ax.axhline(0, color="black", linestyle="--", linewidth=1)
+            ax.axvline(lmax_cosmo, color="gray", linestyle=":", linewidth=1,
+                       label=rf"$\ell_{{max}}^{{cosmo}}={lmax_cosmo}$")
+            ylim = 3.0 * np.nanmax(np.abs(y_err[cosmo_mask]))
+            if np.isfinite(ylim) and ylim > 0:
+                ax.set_ylim(-ylim, ylim)
+            ax.set_xscale("log")
+            ax.set_ylabel(ylab)
+            ax.legend(fontsize=7)
+        axes[0, j].set_title(f"CMB {name} : débiaisé - vrai (même réalisation)")
+        axes[1, j].set_xlabel(r"$\ell$")
+
+        ok = cosmo_mask & np.isfinite(mean_rel) & np.isfinite(err_rel) & (err_rel > 0)
+        logger.info(
+            f"[débiaisé - vrai {name}] moyenne pondérée relative sur l <= {lmax_cosmo} : "
+            f"{np.sum((mean_rel / err_rel**2)[ok]) / np.sum((1 / err_rel**2)[ok]):+.3e} "
+            f"+- {1 / np.sqrt(np.sum((1 / err_rel**2)[ok])):.1e}"
+        )
+    fig.tight_layout()
+    fig.savefig(plot_dir / "allskysims_CMB_debiased_minus_true_realisation.png", dpi=150)
+    plt.close(fig)
+    logger.info(f"Débiaisé - vrai : {plot_dir / 'allskysims_CMB_debiased_minus_true_realisation.png'}")
+
+
 def plot_noise_spectra(manager, config, id_sim=None):
     plot_dir = manager.path_to_spectra_plots
     plot_dir.mkdir(parents=True, exist_ok=True)
@@ -442,7 +811,7 @@ def plot_noise_spectra(manager, config, id_sim=None):
     print(bin_centre_lminlmax.shape)
     for key in all_noise_Cls.files:
         print(key, all_noise_Cls[key].shape)
-        
+
     plot_all_Cls(
         all_noise_Cls,
         bin_centre_lminlmax,
@@ -511,6 +880,7 @@ def plot_noise_spectra(manager, config, id_sim=None):
         y_axis_label=r"$C_{\ell}$",
     )
 
+
 def main():
     parser = argparse.ArgumentParser(description="Plotter for map2cl output")
     parser.add_argument("--config", type=Path, help="config file")
@@ -542,6 +912,13 @@ def main():
         logger.info("Plotting all spectra:")
         plot_all_spectra(manager, config, sims)
         plot_all_noise_spectra(manager, config, sims)
+        logger.info("Plotting EB / BE spectra:")
+        plot_all_spectra_EB_BE(manager, config, sims)
+        logger.info("Plotting relative difference to model:")
+        plot_relative_bias(manager, config, sims)
+        plot_relative_diff_to_model(manager, config, sims)
+        logger.info("Plotting debiased - true realisation:")
+        plot_debiased_minus_true_realisation(manager, config, sims)
 
 
 if __name__ == "__main__":

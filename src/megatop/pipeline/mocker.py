@@ -417,36 +417,36 @@ def func_signal(
     sky = cmb[None, ...] + fg # + noise
 
     # apply beam and pixel window function correction
-    with Timer("beam-freq-maps"):
-        for i_f, _f in enumerate(config.frequencies):
-            print(f"Applying beam correction for frequency {i_f}: {config.beams[i_f]}")
-            sky[i_f] = mock.beam_winpix_correction(
-                config.nside, sky[i_f], config.beams[i_f], config.lmax
-            )
-
     #with Timer("beam-freq-maps"):
-    #    beam_fl = mock.get_beam_fl(config, include_pixwin=True)
+    #    for i_f, _f in enumerate(config.frequencies):
+    #        print(f"Applying beam correction for frequency {i_f}: {config.beams[i_f]}")
+    #        sky[i_f] = mock.beam_winpix_correction(
+    #            config.nside, sky[i_f], config.beams[i_f], config.lmax
+    #        )
+
+    with Timer("beam-freq-maps"):
+        beam_fl = mock.get_beam_fl(config, include_pixwin=True)
     #    b0 = mock.get_beam_fl(config, include_pixwin=False)
     #    b1 = mock.get_beam_fl(config, include_pixwin=True)
     #    print("formes :", np.shape(b0), np.shape(b1))
     #    print("rapport aux ℓ = 0, 100, 300, 500 :", np.asarray(b1)[:, [0, 100, 300, 500]] / np.asarray(b0)[:, [0, 100, 300, 500]])
 
-    #    sky_qu = Stokes.from_stokes(q=jnp.asarray(sky[:, 1]), u=jnp.asarray(sky[:, 2]))
-    #    B = BeamOperator(
-    #        lmax=config.lmax,
-    #        beam_fl=beam_fl,
-    #        in_structure=sky_qu.structure,
-    #        unobserved_pixels=np.array([], dtype=int),  # plein ciel dans le mocker
-    #    )
-    #    sky_qu_beamed = B(sky_qu)
-    #    sky[:, 1] = np.asarray(sky_qu_beamed.q)
-    #    sky[:, 2] = np.asarray(sky_qu_beamed.u)
+        sky_qu = Stokes.from_stokes(q=jnp.asarray(sky[:, 1]), u=jnp.asarray(sky[:, 2]))
+        B = BeamOperator(
+            lmax=config.lmax,
+            beam_fl=beam_fl,
+            in_structure=sky_qu.structure,
+            unobserved_pixels=np.array([], dtype=int),  # plein ciel dans le mocker
+        )
+        sky_qu_beamed = B(sky_qu)
+        sky[:, 1] = np.asarray(sky_qu_beamed.q)
+        sky[:, 2] = np.asarray(sky_qu_beamed.u)
 
         # T : le BeamOperator ne travaille qu'en QU, on garde healpy pour T
-    #    for i_f in range(len(config.frequencies)):
-    #        sky[i_f, 0] = mock.beam_winpix_correction(
-    #            config.nside, sky[i_f], config.beams[i_f], config.lmax
-    #        )[0]
+        for i_f in range(len(config.frequencies)):
+            sky[i_f, 0] = mock.beam_winpix_correction(
+                config.nside, sky[i_f], config.beams[i_f], config.lmax
+            )[0]
 
     # Miscalibration: each channel is rotated by an angle drawn from its prior
     # N(angle_central_value, angle_uncertainty), reproducible per (sim, map set).
