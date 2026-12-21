@@ -89,7 +89,7 @@ masks_pars:
   galactic_mask_name: galactic_mask
   nhits_map_name: nhits_map
   sources_mask_name: sources_mask
-  include_galactic: True
+  include_galactic: false
   include_sources: false
   input_sources_mask: null
   apod_radius: 10.0
@@ -100,13 +100,14 @@ masks_pars:
   gal_key: GAL060
   mock_nsources: 100
   mock_sources_hole_radius: 4.0
-  uniform_coverage_exp_tags: ["LiteBIRD"]
+  #uniform_coverage_exp_tags: ["LiteBIRD"]
+  uniform_coverage_exp_tags: ["SO-SAT"]
 
 noise_cov_pars:
   save_preprocessed_noise_maps: true
   #degraded_nside: 64
 noise_sim_pars:
-  include_nhits: true
+  include_nhits: False
   n_sim: 100
   experiments: 
     SO-SAT:
@@ -161,7 +162,7 @@ parametric_sep_pars:
   harmonic_lmin: 30
   include_synchrotron: true
   megabuster_options:
-    max_steps_CG: 50
+    max_steps_CG: 75
     tol_CG: 1.0e-8
     use_preconditioner_diag: False
     use_preconditioner_pinv: False
@@ -189,7 +190,7 @@ parametric_sep_pars:
 
 cl2r_pars:
   dust_marg: false
-  lmax_cosmo_analysis: 450
+  lmax_cosmo_analysis: 1024
   lmin_cosmo_analysis: null
   load_model_spectra: true
   n_steps: 5000
@@ -226,9 +227,9 @@ fiducial_cmb:
   fiducial_lensed_scalar: null
   fiducial_unlensed_scalar_tensor_r1: null
 general_pars:
-  lmax: 512
+  lmax: 1024
   lmin: 30
-  nside: 256
+  nside: 512
 map2cl_pars:
   delta_ell: 10
   n_iter_namaster: 3
@@ -236,7 +237,7 @@ map2cl_pars:
   purify_e: false
 
 plot_pars:
-  lmax_plot: 512
+  lmax_plot: 1024
   lmin_plot: 30
 pre_proc_pars:
   DEBUGskippreproc: False

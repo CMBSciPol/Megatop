@@ -55,7 +55,11 @@ def plot_cmb_bias_vs_true(manager, config, id_sim=None):
     # sinon gaussienne de FWHM cmb_target_fwhm (arcmin). Le vrai CMB est lissé pareil.
     cmb_target_fwhm = 17.0
     tb_path = plot_dir / "target_beam_effective.npy"
-    if tb_path.exists():
+    if not config.pre_proc_pars.use_real_beams:
+        # sans beam operator : la sortie est au beam commun du préprocessing
+        b_cmb = hp.gauss_beam(np.radians(config.pre_proc_pars.common_beam_correction / 60), lmax=config.lmax)
+        logger.info(f"[biais CMB] sans beam operator : beam commun {config.pre_proc_pars.common_beam_correction} arcmin")
+    elif tb_path.exists():
         b_cmb = np.load(tb_path)[0]
         logger.info(f"[biais CMB] beam cible CMB lu dans {tb_path}")
     else:
@@ -81,7 +85,7 @@ def plot_cmb_bias_vs_true(manager, config, id_sim=None):
         nmt_bins=nmt_bins,
         analysis_mask=analysis_mask,
         beam=beam,
-        purify_e=True,
+        purify_e=False,
         purify_b=config.map2cl_pars.purify_b,
         n_iter=config.map2cl_pars.n_iter_namaster,
         lmax=config.lmax,
@@ -108,7 +112,7 @@ def plot_cmb_bias_vs_true(manager, config, id_sim=None):
         n_iter=config.map2cl_pars.n_iter_namaster,
         lmax=config.lmax,
         purify_b=config.map2cl_pars.purify_b,
-        purify_e=True,
+        purify_e=False,
     )
     cls_in = limit_namaster_output(
         cls_in, np.load(manager.path_to_binning, allow_pickle=True)["bin_index_lminlmax"]
@@ -128,7 +132,7 @@ def plot_cmb_bias_vs_true(manager, config, id_sim=None):
         n_iter=config.map2cl_pars.n_iter_namaster,
         lmax=config.lmax,
         purify_b=config.map2cl_pars.purify_b,
-        purify_e=True,
+        purify_e=False,
     )
     binning = np.load(manager.path_to_binning, allow_pickle=True)
     cls = limit_namaster_output(cls, binning["bin_index_lminlmax"])
@@ -164,6 +168,146 @@ def plot_cmb_bias_vs_true(manager, config, id_sim=None):
         fig.savefig(plot_dir / "cmb_bias_vs_true.png", dpi=150)
         plt.close(fig)
     logger.info(f"[biais CMB] figure : {plot_dir / 'cmb_bias_vs_true.png'}")
+
+
+def get_true_dust(manager, config, id_sim=None, dust_nu0=150.0):
+    """Vraie poussière simulée à la fréquence de référence de la compsep.
+
+    Mêmes appels que mock.generate_map_fgs_pysm (mocker) : pysm3.Sky avec les presets
+    poussière du sky_model ('d0', ...), sortie en uK_CMB, puis rotation G -> C par les alm
+    jusqu'à config.lmax. d0 n'a pas de tirage aléatoire : la carte est identique à celle du mocker.
+    dust_nu0 = 150 GHz : valeur passée à perform_compsep dans parametric_separater.py.
+
+    Sauve la carte (I, Q, U), avant toute fenêtre de pixel ou beam, dans le dossier des
+    composantes de la sim : true_dust_<nu0>GHz.npy. Retourne la carte (3, npix).
+    """
+    from pysm3 import Sky, units
+
+    dust_presets = [s for s in config.map_sim_pars.sky_model if s.startswith("d")]
+    logger.info(f"[vraie poussière] pysm {dust_presets} à {dust_nu0:g} GHz, uK_CMB, rotation G -> C")
+    sky = Sky(nside=config.nside, preset_strings=dust_presets, output_unit=units.uK_CMB)
+    m = sky.get_emission(dust_nu0 * units.GHz).value                          # (3, npix), I Q U
+    m = hp.Rotator(coord=["G", "C"]).rotate_map_alms(m, lmax=config.lmax, datapath=mock.HEALPY_DATA_PATH)
+    m = np.asarray(m, dtype=np.float64)
+
+    out_dir = manager.get_path_to_components(id_sim)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    fname = out_dir / f"true_dust_{dust_nu0:g}GHz.npy"
+    np.save(fname, m)
+    logger.info(f"[vraie poussière] carte sauvée dans {fname}")
+    return m
+
+
+def plot_dust_bias_vs_true(manager, config, id_sim=None, dust_nu0=150.0):
+    """Biais de la compsep sur la poussière, même procédure que plot_cmb_bias_vs_true.
+
+    Vraie poussière à dust_nu0 (get_true_dust), puis fenêtre de pixel + coupure lmax
+    (beam_winpix_correction) + beam cible poussière (ligne 1 du spaghetti).
+    Sortie et vraie carte : même masque binaire, même masque d'analyse, même workspace NaMaster
+    (beam = B_dust x fenêtre de pixel), même purification, même binning.
+    """
+    plot_dir = manager.path_to_spectra_plots
+    plot_dir.mkdir(parents=True, exist_ok=True)
+
+    # --- cartes ---
+    comp_maps = np.load(manager.get_path_to_components_maps(id_sim))          # (n_comp, 2, npix)
+    dust_out = np.array(comp_maps[1], dtype=np.float64)                      # ordre : cmb, dust, synchrotron
+    dust_true = get_true_dust(manager, config, id_sim=id_sim, dust_nu0=dust_nu0)
+
+    # beam cible poussière : ligne 1 du spaghetti, ou beam commun sans beam operator
+    tb_path = plot_dir / "target_beam_effective.npy"
+    if not config.pre_proc_pars.use_real_beams:
+        b_dust = hp.gauss_beam(np.radians(config.pre_proc_pars.common_beam_correction / 60), lmax=config.lmax)
+        logger.info(f"[biais dust] sans beam operator : beam commun {config.pre_proc_pars.common_beam_correction} arcmin")
+    elif tb_path.exists():
+        b_dust = np.load(tb_path)[1][: config.lmax + 1]
+        logger.info(f"[biais dust] beam cible poussière lu dans {tb_path}")
+    else:
+        logger.warning(f"[biais dust] {tb_path} absent : lance d'abord la compsep")
+        return
+    dust_true = np.asarray(mock.beam_winpix_correction(config.nside, dust_true, 0.0, config.lmax))[1:3]  # pixwin + lmax
+    z0 = np.zeros_like(dust_true[0])
+    alm_t = hp.map2alm([z0, dust_true[0], dust_true[1]], lmax=config.lmax, iter=3, pol=True)
+    alm_t = [hp.almxfl(a, b_dust) for a in alm_t]
+    dust_true = np.array(hp.alm2map(alm_t, config.nside, lmax=config.lmax, pol=True))[1:3]
+    beam = b_dust * hp.pixwin(config.nside, pol=True, lmax=config.lmax)[1]
+
+    # --- mêmes masques / workspace que pour le CMB ---
+    experiments = set(m.exp_tag for m in config.map_sets)
+    binary_mask = np.zeros(hp.nside2npix(config.nside), dtype=bool)
+    for exp in experiments:
+        binary_mask |= hp.read_map(manager.path_to_binary_mask(exp)).astype(bool)
+    analysis_mask = hp.read_map(manager.path_to_joint_analysis_mask)
+    nmt_bins = load_nmt_binning(manager)
+    wsp = initialize_nmt_workspace(
+        nmt_bins=nmt_bins,
+        analysis_mask=analysis_mask,
+        beam=beam,
+        purify_e=False,
+        purify_b=config.map2cl_pars.purify_b,
+        n_iter=config.map2cl_pars.n_iter_namaster,
+        lmax=config.lmax,
+    )
+
+    dust_out = mask.apply_binary_mask(dust_out, binary_mask)
+    dust_true = mask.apply_binary_mask(dust_true, binary_mask)
+
+    rel = np.sqrt(np.sum((dust_out[:, binary_mask] - dust_true[:, binary_mask]) ** 2)
+                  / np.sum(dust_true[:, binary_mask] ** 2))
+    logger.info(f"[biais dust] |sortie - vrai| / |vrai| (pixels, masque binaire) = {rel:.3e}")
+
+    # --- erreur au bord du masque vs à l'intérieur (bande d'environ 3 deg) ---
+    inner = hp.smoothing(binary_mask.astype(float), fwhm=np.radians(3.0)) > 0.999
+    edge = binary_mask & ~inner
+    for nom, zone in [("intérieur", binary_mask & inner), ("bord", edge)]:
+        e = np.sqrt(np.sum((dust_out[:, zone] - dust_true[:, zone]) ** 2) / np.sum(dust_true[:, zone] ** 2))
+        logger.info(f"[biais dust] erreur pixels {nom} ({int(zone.sum())} pix) = {e:.3e}")
+
+    # --- spectres : sortie, vrai, et spectre de la différence ---
+    cls = compute_auto_cross_cl_from_maps_dict(
+        maps_dict={"Out": dust_out, "True": dust_true, "Diff": dust_out - dust_true},
+        analysis_mask=analysis_mask,
+        workspace=wsp,
+        beam=beam,
+        n_iter=config.map2cl_pars.n_iter_namaster,
+        lmax=config.lmax,
+        purify_b=config.map2cl_pars.purify_b,
+        purify_e=False,
+    )
+    binning = np.load(manager.path_to_binning, allow_pickle=True)
+    cls = limit_namaster_output(cls, binning["bin_index_lminlmax"])
+    ell = binning["bin_centre_lminlmax"]
+
+    # spin2 x spin2 NaMaster : [EE, EB, BE, BB]
+    out_ee, out_bb = cls["OutxOut"][0], cls["OutxOut"][3]
+    tru_ee, tru_bb = cls["TruexTrue"][0], cls["TruexTrue"][3]
+    dif_ee, dif_bb = cls["DiffxDiff"][0], cls["DiffxDiff"][3]
+
+    logger.info(f"{'ell':>7} {'(Out-True)/True EE':>20} {'(Out-True)/True BB':>20} "
+                f"{'Diff/True EE':>14} {'Diff/True BB':>14}")
+    for i in range(len(ell)):
+        logger.info(f"{ell[i]:7.1f} {(out_ee[i]-tru_ee[i])/tru_ee[i]:20.3e} "
+                    f"{(out_bb[i]-tru_bb[i])/tru_bb[i]:20.3e} "
+                    f"{dif_ee[i]/tru_ee[i]:14.3e} {dif_bb[i]/tru_bb[i]:14.3e}")
+
+    with plt.rc_context({"text.usetex": False}):
+        fig, axes = plt.subplots(2, 2, figsize=(11, 8), sharex=True)
+        for j, (name, o, t, d) in enumerate([("EE", out_ee, tru_ee, dif_ee), ("BB", out_bb, tru_bb, dif_bb)]):
+            axes[0, j].loglog(ell, t, "k--", label="vraie poussière")
+            axes[0, j].loglog(ell, o, label="poussière sortie compsep")
+            axes[0, j].loglog(ell, np.abs(d), label="|spectre de (sortie - vrai)|")
+            axes[0, j].set_title(f"Dust {name} à {dust_nu0:g} GHz  (erreur pixels = {rel:.2e})")
+            axes[0, j].legend(fontsize=8)
+            axes[1, j].semilogx(ell, (o - t) / t, label=r"$(C_\ell^{\rm sortie} - C_\ell^{\rm vrai}) / C_\ell^{\rm vrai}$")
+            axes[1, j].axhline(0, color="k", lw=0.8)
+            axes[1, j].set_xlabel(r"$\ell$")
+            axes[1, j].legend(fontsize=8)
+        axes[0, 0].set_ylabel(r"$C_\ell$ [$\mu K_{\rm CMB}^2$]")
+        axes[1, 0].set_ylabel("biais relatif")
+        fig.tight_layout()
+        fig.savefig(plot_dir / "dust_bias_vs_true.png", dpi=150)
+        plt.close(fig)
+    logger.info(f"[biais dust] figure : {plot_dir / 'dust_bias_vs_true.png'}")
 
 
 def plot_noise_theory_vs_measured(manager, config):
@@ -246,6 +390,9 @@ def main():
 
     logger.info("Plotting CMB bias vs true CMB...")
     plot_cmb_bias_vs_true(manager, config, id_sim=id_sim)
+
+    logger.info("Plotting dust bias vs true dust...")
+    plot_dust_bias_vs_true(manager, config, id_sim=id_sim, dust_nu0=150.0)
 
     logger.info("Plotting theoretical vs measured component noise...")
     plot_noise_theory_vs_measured(manager, config)

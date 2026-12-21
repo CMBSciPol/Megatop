@@ -66,9 +66,24 @@ def get_reduced_TF(transfer):
     return np.real(inv_tf_reduced)
 
 
+def get_path_to_real_preprocessed_TRUE_noise_maps(manager: DataManager, id_sim: int | None = None) -> Path:
+    """Vrai bruit de la simu de ciel id_sim, prétraité comme les cartes 'real' (beams natifs)."""
+    fname = "TRUE_real_noise_maps_preprocessed"
+    if id_sim is not None:
+        fname += f"_{id_sim:04d}"
+    return (manager.path_to_covar / "real" / fname).with_suffix(".npy")
+
+
+def _noise_filenames(manager: DataManager, id_real: int | None, TRUE_noise_maps: bool) -> list[Path]:
+    """Vrai bruit de la simu de ciel (sauvé par le mocker) ou réalisation de bruit simulée."""
+    if TRUE_noise_maps:
+        return manager.get_TRUE_noise_maps_filenames(id_real)
+    return manager.get_noise_maps_filenames(id_real)
+
+
 def _preprocess_noise_maps(config: Config, manager: DataManager, id_real: int | None, TRUE_noise_maps: bool = False) -> np.ndarray:
     noise_freq_maps = []
-    for noise_filename in manager.get_noise_maps_filenames(id_real):
+    for noise_filename in _noise_filenames(manager, id_real, TRUE_noise_maps):
         logger.debug(f"Importing noise map: {noise_filename}")
         noise_freq_maps.append(hp.read_map(noise_filename, field=None, dtype=np.float64))
 
@@ -101,9 +116,9 @@ def _preprocess_noise_maps(config: Config, manager: DataManager, id_real: int | 
         )
     return noise_freq_maps
 
-def _real_preprocess_noise_maps(config: Config, manager: DataManager, id_real: int | None) -> np.ndarray:
+def _real_preprocess_noise_maps(config: Config, manager: DataManager, id_real: int | None, TRUE_noise_maps: bool = False) -> np.ndarray:
     noise_freq_maps = []
-    for noise_filename in manager.get_noise_maps_filenames(id_real):
+    for noise_filename in _noise_filenames(manager, id_real, TRUE_noise_maps):
         logger.debug(f"Importing noise map: {noise_filename}")
         noise_freq_maps.append(hp.read_map(noise_filename, field=None, dtype=np.float64))
 
@@ -121,11 +136,11 @@ def _real_preprocess_noise_maps(config: Config, manager: DataManager, id_real: i
     #        ]
     #    )
 
-    #noise_freq_maps = bandlimit_maps(
-    #    nside=config.nside,
-    #    freq_maps=noise_freq_maps,
-    #    lmax=config.lmax,
-    #)
+    noise_freq_maps = bandlimit_maps(
+        nside=config.nside,
+        freq_maps=noise_freq_maps,
+        lmax=config.lmax,
+    )
     return noise_freq_maps
 
 def _harmonic_nl_contrib(
@@ -280,6 +295,12 @@ def noise_preprocess_realisation(config: Config, manager: DataManager, id_sim: i
         out_TRUE_maps = manager.get_path_to_preprocessed_TRUE_noise_maps(id_sim)
         logger.info(f"Saving pre-processed TRUE noise maps to {out_TRUE_maps}")
         np.save(out_TRUE_maps, preprocessed_TRUE_noise_maps)
+        if config.pre_proc_pars.use_real_beams:
+            real_TRUE = _real_preprocess_noise_maps(config, manager, id_sim, TRUE_noise_maps=True)
+            out_real_TRUE = get_path_to_real_preprocessed_TRUE_noise_maps(manager, id_sim)
+            out_real_TRUE.parent.mkdir(parents=True, exist_ok=True)
+            logger.info(f"Saving real pre-processed TRUE noise maps to {out_real_TRUE}")
+            np.save(out_real_TRUE, real_TRUE)
 
     #if config.parametric_sep_pars.use_harmonic_compsep:
     nl_binned, nl_unbinned = _harmonic_nl_contrib(config, manager, preprocessed)

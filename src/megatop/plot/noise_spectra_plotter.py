@@ -31,6 +31,40 @@ FILTER_BOUNDS = {
     "beta_pl": (-5.0, 5.0),
 }
 
+# ---------------------------------------------------------------------------
+# Masque des spectres :
+#   tight_mask = False -> masque d'analyse apodisé (et pondéré par les hits) d'origine
+#   tight_mask = True  -> 1 sur la zone où l'apodisation n'agit plus, 0 ailleurs :
+#                         masque binaire (union des expériences) érodé de apod_radius
+#                         (config.masks_pars.apod_radius), c'est-à-dire sans la bande apodisée.
+# Le masque joint est pondéré par les hits (max < 1, pas de plateau), d'où le passage par le binaire.
+# ---------------------------------------------------------------------------
+tight_mask = False
+
+
+def get_analysis_mask(manager, config):
+    if not tight_mask:
+        return hp.read_map(manager.path_to_joint_analysis_mask)
+    nside = config.nside
+    binary = np.zeros(hp.nside2npix(nside), dtype=bool)
+    for exp in set(m.exp_tag for m in config.map_sets):
+        binary |= hp.read_map(manager.path_to_binary_mask(exp)).astype(bool)
+    # pixels du bord : dans le masque, avec au moins un voisin dehors
+    neigh = hp.get_all_neighbours(nside, np.arange(binary.size))
+    outside_neigh = np.any(np.where(neigh >= 0, ~binary[neigh], False), axis=0)
+    edge = np.where(binary & outside_neigh)[0]
+    # érosion : on retire tout pixel à moins de apod_radius d'un pixel du bord
+    radius = np.radians(config.masks_pars.apod_radius)
+    tight = binary.copy()
+    vx, vy, vz = hp.pix2vec(nside, edge)
+    for k in range(edge.size):
+        tight[hp.query_disc(nside, (vx[k], vy[k], vz[k]), radius)] = False
+    if not tight.any():
+        raise RuntimeError("tight_mask : plus aucun pixel après érosion de apod_radius")
+    logger.info(f"tight_mask : f_sky binaire {binary.mean():.4f} -> {tight.mean():.4f} "
+                f"(érosion de {config.masks_pars.apod_radius} deg)")
+    return tight.astype(np.float64)
+
 
 def filtered_sims(manager, config):
     """Simus gardées pour les plots ; logue les simus filtrées et leurs paramètres."""
@@ -316,10 +350,7 @@ def plot_all_spectra(manager, config, sims):
     std_debiased_diff_EE = np.std(array_debiased_diff_model[:, 0, :], axis=0)
     std_debiased_diff_BB = np.std(array_debiased_diff_model[:, 1, :], axis=0)
 
-    experiments = set(m.exp_tag for m in config.map_sets)
-    analysis_mask = np.zeros(hp.nside2npix(config.nside))
-    for exp in experiments:
-        analysis_mask = np.maximum(analysis_mask, hp.read_map(manager.path_to_analysis_mask(exp)))
+    analysis_mask = get_analysis_mask(manager, config)
 
     fsky = mask.fsky_dof(analysis_mask)  # effective DOF for error bars (Hivon w2^2/w4)
 
@@ -465,10 +496,7 @@ def plot_relative_bias(manager, config, sims):
     noise_mean = np.mean(noise_all, axis=0)
     n = len(sims)
 
-    experiments = set(m.exp_tag for m in config.map_sets)
-    analysis_mask = np.zeros(hp.nside2npix(config.nside))
-    for exp in experiments:
-        analysis_mask = np.maximum(analysis_mask, hp.read_map(manager.path_to_analysis_mask(exp)))
+    analysis_mask = get_analysis_mask(manager, config)
     fsky = mask.fsky_dof(analysis_mask)
     knox = np.sqrt(2 / ((2 * ell + 1) * config.map2cl_pars.delta_ell) / fsky)
 
@@ -539,10 +567,7 @@ def plot_all_spectra_EB_BE(manager, config, sims):
     deb_all = cls_all - noise_all
     noise_mean = noise_all.mean(axis=0)
 
-    experiments = set(m.exp_tag for m in config.map_sets)
-    analysis_mask = np.zeros(hp.nside2npix(config.nside))
-    for exp in experiments:
-        analysis_mask = np.maximum(analysis_mask, hp.read_map(manager.path_to_analysis_mask(exp)))
+    analysis_mask = get_analysis_mask(manager, config)
     fsky = mask.fsky_dof(analysis_mask)
     err_th = np.sqrt(
         ((model_EE + noise_mean[0]) * (model_BB + noise_mean[3]) + model_EB**2)
@@ -629,10 +654,7 @@ def plot_relative_diff_to_model(manager, config, sims):
     deb_all = cls_all - noise_all
     noise_mean = noise_all.mean(axis=0)
 
-    experiments = set(m.exp_tag for m in config.map_sets)
-    analysis_mask = np.zeros(hp.nside2npix(config.nside))
-    for exp in experiments:
-        analysis_mask = np.maximum(analysis_mask, hp.read_map(manager.path_to_analysis_mask(exp)))
+    analysis_mask = get_analysis_mask(manager, config)
     fsky = mask.fsky_dof(analysis_mask)
     dof = (2 * ell + 1) * config.map2cl_pars.delta_ell * fsky
     err_abs = {
@@ -700,12 +722,18 @@ def plot_debiased_minus_true_realisation(manager, config, sims):
     binary_mask = np.zeros(hp.nside2npix(config.nside), dtype=bool)
     for exp in experiments:
         binary_mask |= hp.read_map(manager.path_to_binary_mask(exp)).astype(bool)
-    analysis_mask = hp.read_map(manager.path_to_joint_analysis_mask)
-    tb_path = plot_dir / "target_beam_effective.npy"
-    if not tb_path.exists():
-        logger.error(f"[débiaisé - vrai] {tb_path} absent : impossible de traiter le vrai CMB comme la sortie")
-        return
-    b_cmb = np.load(tb_path)[0][: config.lmax + 1]
+    analysis_mask = get_analysis_mask(manager, config)
+    if config.pre_proc_pars.use_real_beams:
+        # avec beam operator : la sortie est au beam cible effectif (spaghetti)
+        tb_path = plot_dir / "target_beam_effective.npy"
+        if not tb_path.exists():
+            logger.error(f"[débiaisé - vrai] {tb_path} absent : impossible de traiter le vrai CMB comme la sortie")
+            return
+        b_cmb = np.load(tb_path)[0][: config.lmax + 1]
+    else:
+        # sans beam operator : la sortie est au beam commun du préprocessing
+        b_cmb = hp.gauss_beam(np.radians(config.pre_proc_pars.common_beam_correction / 60),
+                              lmax=config.lmax, pol=True)[:, 1]
     beam_wpix = b_cmb * get_common_wpix(config.nside, config.lmax)      # même beam que CMBxCMB dans map_to_cl
     workspace = initialize_nmt_workspace(
         nmt_bins=nmt_bins,

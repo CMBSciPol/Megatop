@@ -47,7 +47,9 @@ def spectra_estimation(manager: DataManager, config: Config, id_sim: int):
     #print('Use real beams ?', config.pre_proc_pars.use_real_beam)
 
     #use_beam = config.parametric_sep_pars.megabuster_options.use_beam_operator
-    use_beam = True
+    # Avec beam operator (use_real_beams) : la sortie compsep n'a pas le beam commun -> fenêtre de pixel seule.
+    # Sans beam operator : les cartes préprocessées sont au beam commun -> NaMaster déconvolue beam commun x pixwin.
+    use_beam = config.pre_proc_pars.use_real_beams
 
     if use_beam:
     #if config.pre_proc_pars.use_real_beams:
@@ -157,7 +159,7 @@ def spectra_estimation(manager: DataManager, config: Config, id_sim: int):
         # Workspace dédié dont le beam vaut B_cmb(l) x fenêtre de pixel : NaMaster déconvolue exactement, l par l.
         # Les autres spectres (Dust, Synch, croisés) restent déconvolués de la seule fenêtre de pixel.
         tb_path = manager.path_to_spectra_plots / "target_beam_effective.npy"
-        if tb_path.exists():
+        if use_beam and tb_path.exists():
             b_cmb = np.load(tb_path)[0][: config.lmax + 1]
             beam_cmb = b_cmb * get_common_wpix(config.nside, config.lmax)
             logger.info(f"CMBxCMB déconvolué du beam cible effectif lu dans {tb_path}")
@@ -181,7 +183,7 @@ def spectra_estimation(manager: DataManager, config: Config, id_sim: int):
                 purify_e=config.map2cl_pars.purify_e,
             )
             all_Cls["CMBxCMB"] = cls_cmb["CMBxCMB"]
-        else:
+        elif use_beam:
             logger.warning(f"{tb_path} absent : CMBxCMB non déconvolué du beam cible")
 
     # Limiting the output to the desired l range

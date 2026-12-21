@@ -484,7 +484,7 @@ class NoiseSimConfig(StrictModel):
     experiments: dict[str, ValidExperimentConfig] = Field(
         default_factory=lambda: {"SO": SOConfig()}
     )
-    DEBUG_save_TRUEnoise_simulations: bool = False
+    DEBUG_save_TRUEnoise_simulations: bool = True
     split_AB: bool = False
     """If True, generate two independent sets A and B of ``n_sim`` noise realisations each
     (``2 * n_sim`` in total, all in the same ``noise_maps`` folder).

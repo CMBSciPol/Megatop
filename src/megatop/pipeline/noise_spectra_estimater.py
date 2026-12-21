@@ -38,8 +38,8 @@ from megatop.utils.utils import MemoryUsage  # noqa: E402
 def init_workspace(config: Config, manager: DataManager):
     nmt_bins = load_nmt_binning(manager)
 
-    # use_beam = config.parametric_sep_pars.megabuster_options.use_beam_operator
-    use_beam = True
+    # Même choix que map_to_cl : avec beam operator, fenêtre de pixel seule ; sans, beam commun x pixwin.
+    use_beam = config.pre_proc_pars.use_real_beams
 
     if use_beam:
         effective_beam_CMB = get_common_wpix(config.nside, config.lmax)
@@ -321,7 +321,11 @@ def _compute_noise_sum(
         id_real = None if n_sim_noise is None else id_realisation
         logger.info(f"id_realisation = {id_real}")
 
-        fname_real = real_dir / f"noise_Cls_real{int(id_realisation):04d}.npz"
+        if config.noise_sim_pars.DEBUG_save_TRUEnoise_simulations:
+            # vrai bruit : fichier à part, n'écrase pas la réalisation simulée 0000
+            fname_real = real_dir / "noise_Cls_TRUE.npz"
+        else:
+            fname_real = real_dir / f"noise_Cls_real{int(id_realisation):04d}.npz"
         if id_realisation < start_noise:
             if not fname_real.exists():
                 raise FileNotFoundError(
@@ -342,7 +346,13 @@ def _compute_noise_sum(
             )
             logger.info(f"Loading TRUE noise simulations from {path_true_preproc_noise_maps}")
             noise_freq_maps_preprocessed = np.load(path_true_preproc_noise_maps)
-            real_noise_freq_maps_preprocessed = None
+            if config.pre_proc_pars.use_real_beams:
+                from megatop.pipeline.noise_preprocesser import get_path_to_real_preprocessed_TRUE_noise_maps
+                path_real_true = get_path_to_real_preprocessed_TRUE_noise_maps(manager, id_sim_sky)
+                logger.info(f"Loading real TRUE noise simulations from {path_real_true}")
+                real_noise_freq_maps_preprocessed = np.load(path_real_true)
+            else:
+                real_noise_freq_maps_preprocessed = None
         else:
             logger.info("Loading pre-processed noise maps")
             noise_freq_maps_preprocessed = np.load(
@@ -439,7 +449,7 @@ def _compute_noise_sum(
             inverse_effective_transfer_function=inverse_normalized_Cl_effective_TF,
         )
 
-        if workspace_cmb is None and tb_path.exists():
+        if workspace_cmb is None and config.pre_proc_pars.use_real_beams and tb_path.exists():
             b_cmb = np.load(tb_path)[0][: config.lmax + 1]
             beam_cmb = b_cmb * get_common_wpix(config.nside, config.lmax)
             logger.info(f"Noise_CMBxNoise_CMB déconvolué du beam cible effectif lu dans {tb_path}")
@@ -463,7 +473,7 @@ def _compute_noise_sum(
                 purify_b=config.map2cl_pars.purify_b,
                 purify_e=config.map2cl_pars.purify_e,
             )["Noise_CMBxNoise_CMB"]
-        else:
+        elif config.pre_proc_pars.use_real_beams:
             logger.warning(f"{tb_path} absent : Noise_CMBxNoise_CMB non déconvolué du beam cible")
 
         tmp_real = fname_real.with_name(f"{fname_real.stem}.{os.getpid()}.tmp.npz")
