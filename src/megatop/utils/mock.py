@@ -86,7 +86,11 @@ def generate_map_fgs_pysm(
     sky = Sky(nside=pysm_nside, preset_strings=sky_model, output_unit=units.uK_CMB)
     maps_fgs = []
     for map_set in map_sets:
-        m = sky.get_emission(map_set.frequency * units.GHz, weights=map_set.weight).value
+        band = map_set.passband
+        if band is None:
+            m = sky.get_emission(map_set.freq_tag * units.GHz).value
+        else:
+            m = sky.get_emission(band.frequency * units.GHz, weights=band.weight).value
         logger.debug(f"Projecting {map_set.freq_tag}GHz foreground map (gal->equ)")
         m = hu.rotate_map_alms(m, ["G", "C"], spin=[0, 2])  # galactic -> equatorial
         m = landscape.reproject_pixel(m, spin=(0, 2))

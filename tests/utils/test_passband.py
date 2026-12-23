@@ -20,6 +20,7 @@ from megatop.config import (
 )
 from megatop.pipeline import parametric_separater
 from megatop.utils import passband
+from megatop.utils.passband import PassBand
 
 
 def make_config(tmp_path, map_sets, n_samples=None, passband_int=False):
@@ -60,16 +61,16 @@ def skewed_band(centre, n):
 def test_read_passband_roundtrip(tmp_path):
     frequency, weight = np.linspace(80.0, 110.0, 31), np.linspace(1.0, 2.0, 31)
     write_passband(tmp_path / "band.tbl", frequency, weight)
-    f, w = passband.read_passband(tmp_path / "band.tbl")
-    np.testing.assert_allclose(f, frequency)
-    np.testing.assert_allclose(w, weight)
+    band = PassBand.read(tmp_path / "band.tbl")
+    np.testing.assert_allclose(band.frequency, frequency)
+    np.testing.assert_allclose(band.weight, weight)
 
 
 def test_read_passband_missing_column(tmp_path):
     tab = QTable({"bandpass_frequency": [1.0, 2.0], "bandpass_weights": [1.0, 1.0]})
     tab.write(tmp_path / "band.tbl", format="ascii.ipac")
     with pytest.raises(ValueError, match="bandpass_weight"):
-        passband.read_passband(tmp_path / "band.tbl")
+        PassBand.read(tmp_path / "band.tbl")
 
 
 @pytest.mark.parametrize(
@@ -84,16 +85,16 @@ def test_read_passband_missing_column(tmp_path):
         ([90.0, 100.0], [0.0, 0.0], "integrate to zero"),
     ],
 )
-def test_check_passband_rejects(frequency, weight, match):
+def test_passband_rejects(frequency, weight, match):
     with pytest.raises(ValueError, match=match):
-        passband.check_passband(np.array(frequency), np.array(weight))
+        PassBand(np.array(frequency), np.array(weight))
 
 
 def test_read_passband_clips_small_negative_weights(tmp_path, caplog):
     frequency, weight = skewed_band(145.0, 101)
     weight[weight < 0.05] = -1e-5  # noise-level negatives in the tails
     write_passband(tmp_path / "band.tbl", frequency, weight)
-    _, w = passband.read_passband(tmp_path / "band.tbl")
+    w = PassBand.read(tmp_path / "band.tbl").weight
     assert np.all(w >= 0)
     np.testing.assert_array_equal(w[weight > 0], weight[weight > 0])
     assert "negative weights to 0" in caplog.text
@@ -104,34 +105,33 @@ def test_read_passband_rejects_large_negative_weights(tmp_path):
     weight[:20] = -0.5
     write_passband(tmp_path / "band.tbl", frequency, weight)
     with pytest.raises(ValueError, match="negative weights"):
-        passband.read_passband(tmp_path / "band.tbl")
+        PassBand.read(tmp_path / "band.tbl")
 
 
 # --- top-hat, resampling and constructor --------------------------------------
 
 
 def test_tophat_passband():
-    f, w = passband.tophat_passband(100.0, 0.3)
-    assert f[0] == pytest.approx(85.0)
-    assert f[-1] == pytest.approx(115.0)
-    assert len(f) == passband.TOPHAT_N_SAMPLES
-    np.testing.assert_array_equal(w, 1.0)
+    band = PassBand.tophat(100.0, 0.3)
+    assert band.frequency[0] == pytest.approx(85.0)
+    assert band.frequency[-1] == pytest.approx(115.0)
+    assert len(band.frequency) == passband.TOPHAT_N_SAMPLES
+    np.testing.assert_array_equal(band.weight, 1.0)
 
 
 def test_resample_passband_preserves_linear_band():
-    f, w = np.linspace(80.0, 120.0, 17), np.linspace(1.0, 3.0, 17)
-    f2, w2 = passband.resample_passband(f, w, 50)
-    assert len(f2) == 50
-    assert (f2[0], f2[-1]) == (80.0, 120.0)
-    np.testing.assert_allclose(w2, np.linspace(1.0, 3.0, 50))
+    band = PassBand(np.linspace(80.0, 120.0, 17), np.linspace(1.0, 3.0, 17)).resample(50)
+    assert len(band.frequency) == 50
+    assert (band.frequency[0], band.frequency[-1]) == (80.0, 120.0)
+    np.testing.assert_allclose(band.weight, np.linspace(1.0, 3.0, 50))
 
 
 def test_trim_passband_keeps_one_sample_each_side():
     f = np.arange(10.0) + 1
     w = np.array([0, 1e-6, 1e-3, 0.5, 1, 0.5, 1e-3, 1e-6, 0, 0])
-    f2, w2 = passband.trim_passband(f, w, 1e-2)
-    np.testing.assert_array_equal(f2, [3, 4, 5, 6, 7])
-    np.testing.assert_array_equal(passband.trim_passband(f, w, 0.0)[0], f[:9])
+    band = PassBand(f, w)
+    np.testing.assert_array_equal(band.trim(1e-2).frequency, [3, 4, 5, 6, 7])
+    np.testing.assert_array_equal(band.trim(0.0).frequency, f[:9])
 
 
 @pytest.mark.parametrize(("trim_threshold", "max_error"), [(1e-4, 1e-3), (0.0, None)])
@@ -146,11 +146,11 @@ def test_resampling_long_tailed_band(tmp_path, trim_threshold, max_error):
     write_passband(manager.path_to_passbands / "band.tbl", frequency, weight)
     (ms,) = passband.passband_constructor(config, manager, passband_int=True)
 
-    def dust(f, w):
-        bands = passband.fgbuster_passband([type("M", (), {"frequency": f, "weight": w})])
+    def dust(band):
+        bands = passband.fgbuster_passband([map_set(145).model_copy(update={"passband": band})])
         return Dust(353.0, temp=TEMP_D).eval(bands, BETA_D)[0]
 
-    error = abs(dust(ms.frequency, ms.weight) / dust(frequency, weight) - 1)
+    error = abs(dust(ms.passband) / dust(PassBand(frequency, weight)) - 1)
     if max_error is None:
         assert error > 1e-2
     else:
@@ -178,8 +178,7 @@ def test_n_samples_must_be_at_least_two():
 def test_constructor_delta(tmp_path):
     config = make_config(tmp_path, [map_set(93), map_set(145)])
     map_sets = passband.passband_constructor(config, DataManager(config), passband_int=False)
-    assert [m.frequency for m in map_sets] == [93, 145]
-    assert [m.weight for m in map_sets] == [1.0, 1.0]
+    assert [m.passband for m in map_sets] == [None, None]
 
 
 def test_constructor_file_tophat_and_resampling(tmp_path):
@@ -191,9 +190,9 @@ def test_constructor_file_tophat_and_resampling(tmp_path):
     manager = DataManager(config)
     write_passband(manager.path_to_passbands / "band.tbl", *skewed_band(93.0, 77))
     map_sets = passband.passband_constructor(config, manager, passband_int=True)
-    assert [len(m.frequency) for m in map_sets] == [40, 40]
-    assert map_sets[1].frequency[0] == pytest.approx(145 * 0.85)
-    np.testing.assert_allclose(map_sets[1].weight, 1.0)
+    assert [len(m.passband.frequency) for m in map_sets] == [40, 40]
+    assert map_sets[1].passband.frequency[0] == pytest.approx(145 * 0.85)
+    np.testing.assert_allclose(map_sets[1].passband.weight, 1.0)
 
 
 def test_constructor_warns_far_centre(tmp_path, caplog):
@@ -222,7 +221,7 @@ def test_ragged_passbands_through_compsep(tmp_path):
     for centre, n in [(27, 41), (93, 60), (280, 77)]:
         write_passband(manager.path_to_passbands / f"b{centre}.tbl", *skewed_band(centre, n))
     map_sets = passband.passband_constructor(config, manager, passband_int=True)
-    assert [len(m.frequency) for m in map_sets] == [41, 60, passband.TOPHAT_N_SAMPLES, 77]
+    assert [len(m.passband.frequency) for m in map_sets] == [41, 60, passband.TOPHAT_N_SAMPLES, 77]
 
     # noiseless data built from the band-integrated mixing matrix
     bands = passband.fgbuster_passband(map_sets)
@@ -292,12 +291,12 @@ def test_pysm_and_fgbuster_band_integration_agree(tmp_path, kind):
         **constant_maps(map_pl_index=(BETA_S, u.dimensionless_unscaled)),
     )
     np.testing.assert_allclose(
-        pysm_band_ratio(dust, 353.0, ms.frequency, ms.weight),
+        pysm_band_ratio(dust, 353.0, ms.passband.frequency, ms.passband.weight),
         Dust(353.0, temp=TEMP_D).eval(bands, BETA_D)[0],
         rtol=1e-8,
     )
     np.testing.assert_allclose(
-        pysm_band_ratio(sync, 23.0, ms.frequency, ms.weight),
+        pysm_band_ratio(sync, 23.0, ms.passband.frequency, ms.passband.weight),
         Synchrotron(23.0).eval(bands, BETA_S)[0],
         rtol=1e-8,
     )
