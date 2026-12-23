@@ -19,9 +19,9 @@ from megatop.utils.binning import load_nmt_binning
 # Outlier cuts on the mean of each sim's chain: {param_name: (min, max)}, None = no bound.
 # A sim whose chain mean falls outside one of these ranges is excluded.
 OUTLIER_CUTS = {
-    "r": (None, 0.01),
-    "A_{lens}": (None, 1.5),
-    "Birefringence": (-5.0, 5.0),
+    "r": (None, 0.2),
+    "A_{lens}": (None, 5),
+    #"Birefringence": (-5.0, 5.0),
 }
 
 

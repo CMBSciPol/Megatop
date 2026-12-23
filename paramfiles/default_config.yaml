@@ -32,8 +32,8 @@ map_sets:
   nhits_map_path: SO_nominal 
   beam: 30.
   #beam: 0.0
-  angles_central_value_degrees : 0.0
-  angles_uncertainty_degrees : 0.1
+  #angles_central_value_degrees : 0.0
+  #angles_uncertainty_degrees : 0.1
   
 - exp_tag: SO-SAT
   file_prefix: ''
@@ -41,8 +41,8 @@ map_sets:
   nhits_map_path: SO_nominal 
   beam: 17.
   #beam: 0.0
-  angles_central_value_degrees : 0.0
-  angles_uncertainty_degrees : 0.1
+  #angles_central_value_degrees : 0.0
+  #angles_uncertainty_degrees : 0.1
 
 - exp_tag: SO-SAT
   file_prefix: ''
@@ -50,8 +50,8 @@ map_sets:
   nhits_map_path: SO_nominal 
   beam: 11.
   #beam: 0.0
-  angles_central_value_degrees : 0.0
-  angles_uncertainty_degrees : 0.1
+  #angles_central_value_degrees : 0.0
+  #angles_uncertainty_degrees : 0.1
   
 - exp_tag: SO-SAT
   file_prefix: ''
@@ -59,8 +59,8 @@ map_sets:
   nhits_map_path: SO_nominal 
   beam: 9.
   #beam: 0.0
-  angles_central_value_degrees : 0.0
-  angles_uncertainty_degrees : 0.1
+  #angles_central_value_degrees : 0.0
+  #angles_uncertainty_degrees : 0.1
 
 map_sim_pars:
   A_lens: 1
@@ -69,19 +69,22 @@ map_sim_pars:
   filter_sims: false
   n_sim: 100
   r_input: 0.0
-  Birefringence: 0.3
+  Birefringence: 0.0
   single_cmb: false
   TF_n_sim: 2
   TF_power_law_amp: 1.0
   TF_power_law_delta_ell: 1
   TF_power_law_index: 2.0
   passband_int: false
-  #bandpass_function: use_tophat
-  #tophat_width: 0.3
+  bandpass_function: use_tophat
+  tophat_width: 0.3
   use_miscalibration: True
+  HWP: True
+  HWP_correct_offset: True   # retire la rotation φ_c (angle)
+  HWP_correct_gain: True
   sky_model:
-  - d0
-  - s0
+  - d1
+  - s1
 
 masks_pars:
   analysis_mask_name: common_analysis_mask
@@ -107,7 +110,7 @@ noise_cov_pars:
   degraded_nside: 64
 noise_sim_pars:
   include_nhits: true
-  n_sim: 100
+  n_sim: 200
   experiments: 
     SO-SAT:
       usev3p1: True
@@ -135,7 +138,7 @@ noise_sim_pars:
         77: 19.14  
         94: 28.77  
         118: 8.48  
-        145: 6.39  
+        145: 6.39
         182: 10.5  
         217: 10.79  
         280: 13.8  
@@ -166,7 +169,7 @@ parametric_sep_pars:
     use_preconditioner_diag: False
     use_preconditioner_pinv: False
     use_obsmat: False
-    use_calibration_matrix: True
+    use_calibration_matrix: False
     use_beam_operator: False
     use_hessienne: False
     use_hmc: False
@@ -181,11 +184,12 @@ parametric_sep_pars:
     gtol: 1.0e-16
     maxiter: 200
   minimize_tol: 1.0e-25
-  passband_int: false
-  use_bandpass: false
-  #tophat_width: 0.3
-  use_harmonic_compsep: false
+  passband_int: False
+  use_bandpass: True
+  tophat_width: 0.3
+  use_harmonic_compsep: False
   use_megabuster: True
+  use_hwp: False
 
 cl2r_pars:
   dust_marg: false
@@ -198,19 +202,19 @@ cl2r_pars:
   prior_bounds:
     A_{dust}:
     - 0.0
-    - 1.0
+    - 100.0
     A_{lens}:
     - 0.0
-    - 2.0
+    - 1000.0
     A_{sync}:
     - 0.0
     - 1.0
     r:
-    - -0.02
-    - 1.0
+    - -10.0
+    - 10.0
     Birefringence:
-    - -10
-    - 10
+    - -180
+    - 180
   sync_marg: false
 
 fiducial_cmb:

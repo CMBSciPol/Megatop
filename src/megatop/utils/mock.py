@@ -7,6 +7,8 @@ import scipy as sp
 from pysm3 import Sky, units
 
 import megatop.utils.harmonic as hu
+from furax.obs.stokes import StokesIQU
+from megabuster.BandpassOperator import BandpassOperator
 
 from ..config import (
     CustomSATConfig,
@@ -347,3 +349,70 @@ def load_observation_matrix(nside: int, map_sets, obsmat_filenames) -> dict:
 
 def apply_observation_matrix(obsmat_func, freq_map):
     return hp.reorder(obsmat_func(hp.reorder(freq_map, r2n=True)), n2r=True)
+
+
+def hwp_channel_offset(Bp, H, structure) -> tuple[float, float]:
+    r"""Rotation effective (φ_c, ρ_c) d'un canal Bp @ H, vue par le CMB.
+
+    Pour chaque fréquence ν_k de la grille, la HWP démodulée fait
+        Q' = a_k·Q − b_k·U,   U' = b_k·Q + a_k·U.
+    Intégré sur la bande avec les poids W_k, le canal fait la même chose avec
+        A_c = Σ_k W_k a_k S(ν_k),   B_c = Σ_k W_k b_k S(ν_k),
+    soit une rotation de φ_c = atan2(B_c, A_c) dans le plan (Q, U) et un facteur
+    ρ_c = √(A_c² + B_c²). L'angle de polarisation est décalé de ψ_c = φ_c / 2.
+
+    S est le spectre du CMB : les cartes étant en K_CMB, c'est une constante. On
+    l'obtient donc en passant dans Bp @ H un ciel uniforme Q = 1, U = 0 : en sortie,
+    q = A_c et u = B_c. Cela ne dépend pas de la façon dont Bp normalise ses poids.
+
+    Args:
+        Bp: BandpassOperator du canal (sortie de forme (1, npix)).
+        H: HWPDemodOperator sur la même grille de fréquences.
+        structure: structure StokesIQU de l'entrée (n_freq, npix).
+
+    Returns:
+        (phi_c, rho_c), phi_c en radians.
+    """
+    ones = jnp.ones(structure.shape, dtype=structure.dtype)
+    zeros = jnp.zeros_like(ones)
+    d = (Bp @ H)(StokesIQU(i=zeros, q=ones, u=zeros))
+    A_c = float(jnp.mean(d.q))
+    B_c = float(jnp.mean(d.u))
+    return float(np.arctan2(B_c, A_c)), float(np.hypot(A_c, B_c))
+
+
+def rotate_qu(q, u, phi):
+    """Rotation de (Q, U) d'un angle phi dans le plan (Q, U) (angle de polarisation + phi/2).
+
+    Même convention que la miscalibration du mocker (phi = 2α).
+    """
+    c, s = np.cos(phi), np.sin(phi)
+    return c * q - s * u, s * q + c * u
+
+
+def generate_monochromatic_fgs_pysm(map_sets, nside: int, lmax: int, sky_model: list[str]):
+    """Cartes PySM monochromatiques sur les fréquences d'intégration de chaque map_set.
+
+    Returns:
+        Liste (une entrée par map_set) de StokesIQU dont i, q, u sont de forme
+        (n_freq, npix), en uK_CMB, en coordonnées équatoriales.
+    """
+    sky = Sky(nside=nside, preset_strings=sky_model, output_unit=units.uK_CMB)
+    rotator = hp.Rotator(coord=["G", "C"])
+    out = []
+    for map_set in map_sets:
+        bandpass = [(np.atleast_1d(map_set.frequency), np.atleast_1d(map_set.weight))]
+        nus = np.asarray(BandpassOperator.integration_frequencies(bandpass))
+        logger.debug(f"{map_set.name}: {nus.size} integration frequencies")
+        maps = np.stack([
+            rotator.rotate_map_alms(
+                sky.get_emission(nu * units.GHz).value, lmax=lmax, datapath=HEALPY_DATA_PATH
+            )
+            for nu in nus
+        ])  # (n_freq, 3, npix)
+        out.append(StokesIQU(
+            i=jnp.asarray(maps[:, 0]),
+            q=jnp.asarray(maps[:, 1]),
+            u=jnp.asarray(maps[:, 2]),
+        ))
+    return out

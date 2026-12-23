@@ -2,6 +2,7 @@ import argparse
 from pathlib import Path
 
 import healpy as hp
+import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
 
@@ -81,6 +82,32 @@ def find_nan_sims(manager, config, sims):
     return nan_sims
 
 
+def restrict_to_lmax(ax, lmax=400, margin=1.2):
+    """Show only ell <= lmax and rescale y on the data in that range."""
+    ymax = 0.0
+    for line in ax.get_lines():
+        x = np.asarray(line.get_xdata(), dtype=float)
+        y = np.asarray(line.get_ydata(), dtype=float)
+        if x.size < 3:
+            # axvline / axhline : coordonnées en fraction d'axe (0 à 1), pas des données
+            continue
+        sel = x <= lmax
+        if sel.any():
+            ymax = max(ymax, np.nanmax(np.abs(y[sel])))
+    ax.set_xlim(right=lmax)
+    if ymax > 0:
+        ax.set_ylim(-margin * ymax, margin * ymax)
+
+
+def abs_loglog(ax):
+    """Replace every plotted curve by its absolute value and switch to log-log."""
+    for line in ax.get_lines():
+        line.set_ydata(np.abs(np.asarray(line.get_ydata(), dtype=float)))
+    ax.relim()
+    ax.autoscale_view()
+    ax.loglog()
+
+
 def plot_all_noise_spectra(manager, config, sims):
     plot_dir = manager.path_to_spectra_plots
     plot_dir.mkdir(parents=True, exist_ok=True)
@@ -90,6 +117,8 @@ def plot_all_noise_spectra(manager, config, sims):
 
     fig_EE, ax_EE = plt.subplots()
     fig_BB, ax_BB = plt.subplots()
+    fig_EB, ax_EB = plt.subplots()
+    fig_BE, ax_BE = plt.subplots()
 
     average_noise_CMB = np.zeros([4, len(bin_centre_lminlmax)])
     for k, id_sim in enumerate(sims):
@@ -115,6 +144,22 @@ def plot_all_noise_spectra(manager, config, sims):
             color="darkblue",
             alpha=0.2,
         )
+        ax_EB.plot(
+            bin_centre_lminlmax,
+            all_noise_Cls_CMB[1],
+            label="Estimated Noise_CMB EB" if k == 0 else None,
+            linestyle="-",
+            color="darkblue",
+            alpha=0.2,
+        )
+        ax_BE.plot(
+            bin_centre_lminlmax,
+            all_noise_Cls_CMB[2],
+            label="Estimated Noise_CMB BE" if k == 0 else None,
+            linestyle="-",
+            color="darkblue",
+            alpha=0.2,
+        )
     # WARNING: here we average the noise Nl (already averaged over noise sims) over the different sky sims
     average_noise_CMB /= len(sims)
 
@@ -132,6 +177,20 @@ def plot_all_noise_spectra(manager, config, sims):
         color="brown",
         linestyle="-",
     )
+    ax_EB.plot(
+        bin_centre_lminlmax,
+        average_noise_CMB[1],
+        label="Mean noise EB",
+        color="brown",
+        linestyle="-",
+    )
+    ax_BE.plot(
+        bin_centre_lminlmax,
+        average_noise_CMB[2],
+        label="Mean noise BE",
+        color="brown",
+        linestyle="-",
+    )
 
     ax_EE.set_xlabel(r"$\ell$")
     ax_EE.set_ylabel(r"$C_{\ell}^{EE}$")
@@ -146,9 +205,25 @@ def plot_all_noise_spectra(manager, config, sims):
     ax_BB.loglog()
     ax_BB.set_title("Noise_CMB BB spectra")
     fig_BB.savefig(plot_dir / "allskysims_NoiseCMB_BB_spectra.png")
+
+    ax_EB.set_xlabel(r"$\ell$")
+    ax_EB.set_ylabel(r"$|C_{\ell}^{EB}|$")
+    ax_EB.legend()
+    ax_EB.set_title("Noise_CMB EB spectra")
+    abs_loglog(ax_EB)
+    fig_EB.savefig(plot_dir / "allskysims_NoiseCMB_EB_spectra.png")
+
+    ax_BE.set_xlabel(r"$\ell$")
+    ax_BE.set_ylabel(r"$|C_{\ell}^{BE}|$")
+    ax_BE.legend()
+    ax_BE.set_title("Noise_CMB BE spectra")
+    abs_loglog(ax_BE)
+    fig_BE.savefig(plot_dir / "allskysims_NoiseCMB_BE_spectra.png")
     # closing figures
     plt.close(fig_EE)
     plt.close(fig_BB)
+    plt.close(fig_EB)
+    plt.close(fig_BE)
 
 
 def plot_all_spectra(manager, config, sims):
@@ -168,13 +243,20 @@ def plot_all_spectra(manager, config, sims):
 
     fig_EE, ax_EE = plt.subplots()
     fig_BB, ax_BB = plt.subplots()
+    fig_EB, ax_EB = plt.subplots()
+    fig_BE, ax_BE = plt.subplots()
     fig_EE_debiased, ax_EE_debiased = plt.subplots()
     fig_BB_debiased, ax_BB_debiased = plt.subplots()
+    fig_EB_debiased, ax_EB_debiased = plt.subplots()
+    fig_BE_debiased, ax_BE_debiased = plt.subplots()
     fig_EE_debiased_diff, ax_EE_debiased_diff = plt.subplots()
     fig_BB_debiased_diff, ax_BB_debiased_diff = plt.subplots()
+    fig_EB_debiased_diff, ax_EB_debiased_diff = plt.subplots()
+    fig_BE_debiased_diff, ax_BE_debiased_diff = plt.subplots()
 
     average_noise_CMB = np.zeros([4, len(bin_centre_lminlmax)])
-    array_debiased_diff_model = np.zeros([len(sims), 2, len(bin_centre_lminlmax)])
+    # index 0: EE, 1: BB, 2: EB, 3: BE
+    array_debiased_diff_model = np.zeros([len(sims), 4, len(bin_centre_lminlmax)])
     for k, id_sim in enumerate(sims):
         fname_noise_Cls = manager.get_path_to_noise_spectra_cross_components(id_sim)
         all_noise_Cls = np.load(fname_noise_Cls, allow_pickle=True)
@@ -202,6 +284,22 @@ def plot_all_spectra(manager, config, sims):
             color="darkblue",
             alpha=0.2,  # if not negative_bins_in_BB else 1.0,
         )
+        ax_EB.plot(
+            bin_centre_lminlmax,
+            cmb_cls[1],
+            label="Estimated CMB EB (noisy)" if k == 0 else None,
+            linestyle="-",
+            color="darkblue",
+            alpha=0.2,
+        )
+        ax_BE.plot(
+            bin_centre_lminlmax,
+            cmb_cls[2],
+            label="Estimated CMB BE (noisy)" if k == 0 else None,
+            linestyle="-",
+            color="darkblue",
+            alpha=0.2,
+        )
 
         ax_EE_debiased.plot(
             bin_centre_lminlmax,
@@ -221,10 +319,32 @@ def plot_all_spectra(manager, config, sims):
             alpha=0.2,  # if not negative_bins_in_BB else 1.0,
         )
 
+        ax_EB_debiased.plot(
+            bin_centre_lminlmax,
+            debiased_cmb_cls[1],
+            label="Estimated CMB EB noise debiased" if k == 0 else None,
+            linestyle="-",
+            color="darkblue",
+            alpha=0.2,
+        )
+
+        ax_BE_debiased.plot(
+            bin_centre_lminlmax,
+            debiased_cmb_cls[2],
+            label="Estimated CMB BE noise debiased" if k == 0 else None,
+            linestyle="-",
+            color="darkblue",
+            alpha=0.2,
+        )
+
         diff_debiased_model_EE = debiased_cmb_cls[0] - bined_Cl_cmb_model[1]
         diff_debiased_model_BB = debiased_cmb_cls[-1] - bined_Cl_cmb_model[2]
+        diff_debiased_model_EB = debiased_cmb_cls[1] - bined_Cl_cmb_model[4]
+        diff_debiased_model_BE = debiased_cmb_cls[2] - bined_Cl_cmb_model[4]
         array_debiased_diff_model[k, 0, :] = diff_debiased_model_EE
         array_debiased_diff_model[k, 1, :] = diff_debiased_model_BB
+        array_debiased_diff_model[k, 2, :] = diff_debiased_model_EB
+        array_debiased_diff_model[k, 3, :] = diff_debiased_model_BE
         ax_EE_debiased_diff.plot(
             bin_centre_lminlmax,
             diff_debiased_model_EE,
@@ -240,6 +360,22 @@ def plot_all_spectra(manager, config, sims):
             linestyle="-",
             color="darkblue",
             alpha=0.2,  # if not negative_bins_in_BB else 1.0,
+        )
+        ax_EB_debiased_diff.plot(
+            bin_centre_lminlmax,
+            diff_debiased_model_EB,
+            label="Estimated CMB EB noise debiased - model" if k == 0 else None,
+            linestyle="-",
+            color="darkblue",
+            alpha=0.2,
+        )
+        ax_BE_debiased_diff.plot(
+            bin_centre_lminlmax,
+            diff_debiased_model_BE,
+            label="Estimated CMB BE noise debiased - model" if k == 0 else None,
+            linestyle="-",
+            color="darkblue",
+            alpha=0.2,
         )
 
         negative_bins = cmb_cls[-1] < 0
@@ -273,6 +409,20 @@ def plot_all_spectra(manager, config, sims):
         color="black",
         linestyle="--",
     )
+    ax_EB.plot(
+        bin_centre_lminlmax,
+        bined_Cl_cmb_model[4] + average_noise_CMB[1],
+        label="CMB EB model + mean noise",
+        color="black",
+        linestyle="--",
+    )
+    ax_BE.plot(
+        bin_centre_lminlmax,
+        bined_Cl_cmb_model[4] + average_noise_CMB[2],
+        label="CMB BE model + mean noise",
+        color="black",
+        linestyle="--",
+    )
     ax_EE.plot(
         bin_centre_lminlmax,
         average_noise_CMB[0],
@@ -284,6 +434,20 @@ def plot_all_spectra(manager, config, sims):
         bin_centre_lminlmax,
         average_noise_CMB[-1],
         label="Mean noise BB",
+        color="brown",
+        linestyle="-",
+    )
+    ax_EB.plot(
+        bin_centre_lminlmax,
+        average_noise_CMB[1],
+        label="Mean noise EB",
+        color="brown",
+        linestyle="-",
+    )
+    ax_BE.plot(
+        bin_centre_lminlmax,
+        average_noise_CMB[2],
+        label="Mean noise BE",
         color="brown",
         linestyle="-",
     )
@@ -304,10 +468,30 @@ def plot_all_spectra(manager, config, sims):
         linestyle="--",
     )
 
+    ax_EB_debiased.plot(
+        bin_centre_lminlmax,
+        bined_Cl_cmb_model[4],
+        label="CMB EB model",
+        color="black",
+        linestyle="--",
+    )
+
+    ax_BE_debiased.plot(
+        bin_centre_lminlmax,
+        bined_Cl_cmb_model[4],
+        label="CMB BE model",
+        color="black",
+        linestyle="--",
+    )
+
     mean_debiased_diff_EE = np.mean(array_debiased_diff_model[:, 0, :], axis=0)
     mean_debiased_diff_BB = np.mean(array_debiased_diff_model[:, 1, :], axis=0)
+    mean_debiased_diff_EB = np.mean(array_debiased_diff_model[:, 2, :], axis=0)
+    mean_debiased_diff_BE = np.mean(array_debiased_diff_model[:, 3, :], axis=0)
     std_debiased_diff_EE = np.std(array_debiased_diff_model[:, 0, :], axis=0)
     std_debiased_diff_BB = np.std(array_debiased_diff_model[:, 1, :], axis=0)
+    std_debiased_diff_EB = np.std(array_debiased_diff_model[:, 2, :], axis=0)
+    std_debiased_diff_BE = np.std(array_debiased_diff_model[:, 3, :], axis=0)
 
     experiments = set(m.exp_tag for m in config.map_sets)
     analysis_mask = np.zeros(hp.nside2npix(config.nside))
@@ -327,6 +511,17 @@ def plot_all_spectra(manager, config, sims):
     cosmic_var_plus_noise_BB = (bined_Cl_cmb_model[2] + average_noise_CMB[-1]) * (
         2 / ((2 * bin_centre_lminlmax + 1) * config.map2cl_pars.delta_ell) / fsky
     ) ** 0.5
+    # Cross spectra: Var(C_l^EB) = [(C^EE + N^EE)(C^BB + N^BB) + (C^EB + N^EB)^2] / N_modes,
+    # N_modes = (2l+1) * delta_ell * fsky (Wick theorem; no factor 2, unlike the auto spectra)
+    n_modes = (2 * bin_centre_lminlmax + 1) * config.map2cl_pars.delta_ell * fsky
+    EE_tot = bined_Cl_cmb_model[1] + average_noise_CMB[0]
+    BB_tot = bined_Cl_cmb_model[2] + average_noise_CMB[-1]
+    cosmic_var_plus_noise_EB = np.sqrt(
+        (EE_tot * BB_tot + (bined_Cl_cmb_model[4] + average_noise_CMB[1]) ** 2) / n_modes
+    )
+    cosmic_var_plus_noise_BE = np.sqrt(
+        (EE_tot * BB_tot + (bined_Cl_cmb_model[4] + average_noise_CMB[2]) ** 2) / n_modes
+    )
 
     ax_EE_debiased_diff.errorbar(
         bin_centre_lminlmax,
@@ -341,7 +536,7 @@ def plot_all_spectra(manager, config, sims):
         bin_centre_lminlmax,
         mean_debiased_diff_EE,
         yerr=cosmic_var_plus_noise_EE,
-        label=r"<CMB EE noise debiased> - model $\pm (C_{\ell}+\langle N_{\ell}\rangle)\sqrt{\frac{2}{(2l+1)\Delta_{ell} f_{sky}}}$",
+        label=r"$\langle$CMB EE noise debiased$\rangle$ - model $\pm (C_{\ell}+\langle N_{\ell}\rangle)\sqrt{\frac{2}{(2l+1)\Delta_{\ell} f_{sky}}}$",
         color="green",
         linestyle="-",
         capsize=3,
@@ -360,7 +555,45 @@ def plot_all_spectra(manager, config, sims):
         bin_centre_lminlmax,
         mean_debiased_diff_BB,
         yerr=cosmic_var_plus_noise_BB,
-        label=r"<CMB BB noise debiased> - model $\pm (C_{\ell}+\langle N_{\ell}\rangle)\sqrt{\frac{2}{(2l+1)\Delta_{ell} f_{sky}}}$",
+        label=r"$\langle$CMB BB noise debiased$\rangle$ - model $\pm (C_{\ell}+\langle N_{\ell}\rangle)\sqrt{\frac{2}{(2l+1)\Delta_{\ell} f_{sky}}}$",
+        color="green",
+        linestyle="-",
+        capsize=3,
+    )
+
+    ax_EB_debiased_diff.errorbar(
+        bin_centre_lminlmax,
+        mean_debiased_diff_EB,
+        yerr=std_debiased_diff_EB,
+        label="Mean and stddev of CMB EB noise debiased - model",
+        color="brown",
+        linestyle="-",
+        capsize=3,
+    )
+    ax_EB_debiased_diff.errorbar(
+        bin_centre_lminlmax,
+        mean_debiased_diff_EB,
+        yerr=cosmic_var_plus_noise_EB,
+        label=r"$\langle$CMB EB noise debiased$\rangle$ - model $\pm \sqrt{\frac{(C^{EE}_{\ell}+N^{EE}_{\ell})(C^{BB}_{\ell}+N^{BB}_{\ell}) + (C^{EB}_{\ell}+N^{EB}_{\ell})^2}{(2l+1)\Delta_{\ell} f_{sky}}}$",
+        color="green",
+        linestyle="-",
+        capsize=3,
+    )
+
+    ax_BE_debiased_diff.errorbar(
+        bin_centre_lminlmax,
+        mean_debiased_diff_BE,
+        yerr=std_debiased_diff_BE,
+        label="Mean and stddev of CMB BE noise debiased - model",
+        color="brown",
+        linestyle="-",
+        capsize=3,
+    )
+    ax_BE_debiased_diff.errorbar(
+        bin_centre_lminlmax,
+        mean_debiased_diff_BE,
+        yerr=cosmic_var_plus_noise_BE,
+        label=r"$\langle$CMB BE noise debiased$\rangle$ - model $\pm \sqrt{\frac{(C^{EE}_{\ell}+N^{EE}_{\ell})(C^{BB}_{\ell}+N^{BB}_{\ell}) + (C^{BE}_{\ell}+N^{BE}_{\ell})^2}{(2l+1)\Delta_{\ell} f_{sky}}}$",
         color="green",
         linestyle="-",
         capsize=3,
@@ -380,6 +613,20 @@ def plot_all_spectra(manager, config, sims):
     ax_BB.set_title("CMB BB spectra")
     fig_BB.savefig(plot_dir / "allskysims_CMB_BB_spectra.png")
 
+    ax_EB.set_xlabel(r"$\ell$")
+    ax_EB.set_ylabel(r"$|C_{\ell}^{EB}|$")
+    ax_EB.legend()
+    ax_EB.set_title("CMB EB spectra")
+    abs_loglog(ax_EB)
+    fig_EB.savefig(plot_dir / "allskysims_CMB_EB_spectra.png")
+
+    ax_BE.set_xlabel(r"$\ell$")
+    ax_BE.set_ylabel(r"$|C_{\ell}^{BE}|$")
+    ax_BE.legend()
+    ax_BE.set_title("CMB BE spectra")
+    abs_loglog(ax_BE)
+    fig_BE.savefig(plot_dir / "allskysims_CMB_BE_spectra.png")
+
     ax_EE_debiased.set_xlabel(r"$\ell$")
     ax_EE_debiased.set_ylabel(r"$C_{\ell}^{EE}$")
     ax_EE_debiased.legend()
@@ -394,14 +641,32 @@ def plot_all_spectra(manager, config, sims):
     ax_BB_debiased.set_title("CMB BB spectra")
     fig_BB_debiased.savefig(plot_dir / "allskysims_CMB_BB_debiased_spectra.png")
 
+    ax_EB_debiased.set_xlabel(r"$\ell$")
+    ax_EB_debiased.set_ylabel(r"$|C_{\ell}^{EB}|$")
+    ax_EB_debiased.legend()
+    ax_EB_debiased.set_title("CMB EB spectra")
+    abs_loglog(ax_EB_debiased)
+    fig_EB_debiased.savefig(plot_dir / "allskysims_CMB_EB_debiased_spectra.png")
+
+    ax_BE_debiased.set_xlabel(r"$\ell$")
+    ax_BE_debiased.set_ylabel(r"$|C_{\ell}^{BE}|$")
+    ax_BE_debiased.legend()
+    ax_BE_debiased.set_title("CMB BE spectra")
+    abs_loglog(ax_BE_debiased)
+    fig_BE_debiased.savefig(plot_dir / "allskysims_CMB_BE_debiased_spectra.png")
+
     lmax_cosmo = config.cl2r_pars.lmax_cosmo_analysis or config.lmax
     cosmo_mask = bin_centre_lminlmax <= lmax_cosmo
     ylim_EE = 3.0 * np.nanmax(np.abs(cosmic_var_plus_noise_EE[cosmo_mask]))
     ylim_BB = 3.0 * np.nanmax(np.abs(cosmic_var_plus_noise_BB[cosmo_mask]))
+    ylim_EB = 3.0 * np.nanmax(np.abs(cosmic_var_plus_noise_EB[cosmo_mask]))
+    ylim_BE = 3.0 * np.nanmax(np.abs(cosmic_var_plus_noise_BE[cosmo_mask]))
 
     for ax, ylim, pol in [
         (ax_EE_debiased_diff, ylim_EE, "EE"),
         (ax_BB_debiased_diff, ylim_BB, "BB"),
+        (ax_EB_debiased_diff, ylim_EB, "EB"),
+        (ax_BE_debiased_diff, ylim_BE, "BE"),
     ]:
         ax.set_xlabel(r"$\ell$")
         ax.set_ylabel(rf"$C_{{\ell}}^{{{pol}}}$")
@@ -415,19 +680,30 @@ def plot_all_spectra(manager, config, sims):
         )
         ax.legend(fontsize=7)
         ax.set_title(rf"CMB {pol} spectra difference to model")
-        ax.set_xscale("log")
-        if np.isfinite(ylim) and ylim > 0:
-            ax.set_ylim(-ylim, ylim)
+        if pol in ("EE", "BB"):
+            ax.set_xscale("log")
+            if np.isfinite(ylim) and ylim > 0:
+                ax.set_ylim(-ylim, ylim)
+        else:
+            restrict_to_lmax(ax)
 
     fig_EE_debiased_diff.savefig(plot_dir / "allskysims_CMB_EE_debiased_spectra_diff_to_model.png")
     fig_BB_debiased_diff.savefig(plot_dir / "allskysims_CMB_BB_debiased_spectra_diff_to_model.png")
+    fig_EB_debiased_diff.savefig(plot_dir / "allskysims_CMB_EB_debiased_spectra_diff_to_model.png")
+    fig_BE_debiased_diff.savefig(plot_dir / "allskysims_CMB_BE_debiased_spectra_diff_to_model.png")
     # closing figures
     plt.close(fig_EE)
     plt.close(fig_BB)
+    plt.close(fig_EB)
+    plt.close(fig_BE)
     plt.close(fig_EE_debiased)
     plt.close(fig_BB_debiased)
+    plt.close(fig_EB_debiased)
+    plt.close(fig_BE_debiased)
     plt.close(fig_EE_debiased_diff)
     plt.close(fig_BB_debiased_diff)
+    plt.close(fig_EB_debiased_diff)
+    plt.close(fig_BE_debiased_diff)
 
 
 def plot_noise_spectra(manager, config, id_sim=None):
@@ -442,7 +718,7 @@ def plot_noise_spectra(manager, config, id_sim=None):
     print(bin_centre_lminlmax.shape)
     for key in all_noise_Cls.files:
         print(key, all_noise_Cls[key].shape)
-        
+
     plot_all_Cls(
         all_noise_Cls,
         bin_centre_lminlmax,
@@ -522,6 +798,17 @@ def main():
         config = Config.load_yaml(args.config)
     manager = DataManager(config)
     manager.dump_config()
+
+    # Layout settings for all figures: larger canvas, smaller legend,
+    # automatic spacing so labels/legend don't overlap the axes
+    plt.rcParams.update(
+        {
+            "figure.figsize": (10, 7),
+            "legend.fontsize": "x-small",
+            "figure.constrained_layout.use": True,
+            "savefig.bbox": "tight",
+        }
+    )
 
     logger.info("Plotting Noise spectra outputs...")
 

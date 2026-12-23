@@ -19,7 +19,7 @@ import pymaster as nmt  # noqa: E402
 from mpi4py import MPI  # noqa: E402
 
 from megatop import Config, DataManager  # noqa: E402
-from megatop.utils import Timer, logger, mask  # noqa: E402
+from megatop.utils import Timer, logger, mask, passband  # noqa: E402
 from megatop.utils.binning import load_nmt_binning  # noqa: E402
 from megatop.utils.mpi import get_world  # noqa: E402
 from megatop.utils.spectra import (  # noqa: E402
@@ -352,6 +352,12 @@ def _compute_noise_sum(
             else:
                 real_noise_masked = None
 
+            if config.parametric_sep_pars.use_bandpass:
+                logger.info("Using top-hat passbands for the component separation step.")
+                config.map_sets = passband.top_hat_passbands(
+                    config.map_sets, config.parametric_sep_pars.tophat_width
+                )
+
             compsep_results = mb.compsep.perform_compsep(
                 config,
                 manager,
@@ -383,6 +389,7 @@ def _compute_noise_sum(
                 use_hmc=megabuster_options["use_hmc"],
                 n_warm=megabuster_options["n_warm"],
                 n_samples=megabuster_options["n_samples"],
+                use_bandpass = config.parametric_sep_pars.use_bandpass,
             )
             # Sortie JAX -> vrai tableau numpy contigu et modifiable avant NaMaster
             noise_map_post_compsep = np.array(
@@ -638,7 +645,7 @@ def mixing_matrix_array(frequencies, params, dust_nu0=150.0, synchrotron_nu0=150
 
     n_f = len(frequencies)
     dummy = Stokes.from_stokes(Q=jnp.zeros((n_f, 1)), U=jnp.zeros((n_f, 1)))
-    in_structure_sed = dummy.structure_for((dummy.shape[1],))   # même construction que perform_compsep
+    in_structure_sed = dummy.structure_for((dummy.shape[1],))
     A_op = create_MixingMatrixOperator(
         frequencies, params, in_structure_sed,
         dust_nu0=dust_nu0, synchrotron_nu0=synchrotron_nu0, patch_indices=None,
@@ -780,7 +787,7 @@ def analytic_noise_spectra(
     with np.load(manager.get_path_to_compsep_results(id_sim_sky), allow_pickle=True) as f:
         x, names = f["x"], [str(n) for n in f["params"]]
     params = {n: float(v) for n, v in zip(names, x)}
-    params.setdefault("temp_dust", 20.0)            # fixé comme dans l'appel à perform_compsep
+    params.setdefault("temp_dust", 20.0)
 
     freqs = np.array(config.frequencies)
     n_f = len(freqs)

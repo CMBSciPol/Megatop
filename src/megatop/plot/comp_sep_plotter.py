@@ -380,7 +380,11 @@ def plot_compsep_stats(manager: DataManager, config: Config):
     # in components/{id_sim:04d}/true_angle_{map_set.name}.npy.
     true_angles_deg = np.zeros((config.map_sim_pars.n_sim, len(angle_col_idx)))
     missing_true = False
-    for sky_sims_id in range(config.map_sim_pars.n_sim):
+    if not config.map_sim_pars.use_miscalibration:
+        # Pas de miscalibration simulée : alpha_true = 0. On ne lit pas les fichiers
+        # true_angle_*.npy, qui peuvent rester d'un run précédent dans le même dossier.
+        logger.info("use_miscalibration = False : alpha_true = 0 pour tous les canaux.")
+    for sky_sims_id in range(config.map_sim_pars.n_sim if config.map_sim_pars.use_miscalibration else 0):
         sim_dir = manager.get_path_to_components(sky_sims_id)
         for j, col in enumerate(angle_col_idx):
             i_ms = int(str(params_names[col]).split("_")[1])
@@ -396,16 +400,28 @@ def plot_compsep_stats(manager: DataManager, config: Config):
         )
     angle_errors = compsep_results_params[:, angle_col_idx] - true_angles_deg
 
-    # Remove outlier sims: any angle with |alpha_hat - alpha_true| > 5 deg
-    # (diverged minimisations). The whole sim is dropped, for every parameter.
-    outlier_threshold_deg = 5.0
-    keep = np.all(np.abs(angle_errors) <= outlier_threshold_deg, axis=1)
+    # Remove outlier sims: any spectral parameter (every parameter that is not an
+    # angle: beta_dust, beta_pl, ...) with |value| > 5 (diverged minimisations).
+    # The whole sim is dropped, for every parameter.
+    outlier_threshold_spectral = 5.0
+    spectral_col_idx = [i for i in range(len(params_names)) if i not in angle_col_idx]
+    spectral_values = compsep_results_params[:, spectral_col_idx]
+    keep = np.all(np.abs(spectral_values) <= outlier_threshold_spectral, axis=1)
     n_removed = int((~keep).sum())
     if n_removed:
         logger.warning(
-            f"Removing {n_removed}/{len(keep)} sims with |alpha_hat - alpha_true| > "
-            f"{outlier_threshold_deg} deg: {np.where(~keep)[0].tolist()}"
+            f"Removing {n_removed}/{len(keep)} sims with |spectral parameter| > "
+            f"{outlier_threshold_spectral} "
+            f"({[str(params_names[i]) for i in spectral_col_idx]}): "
+            f"{np.where(~keep)[0].tolist()}"
         )
+        for id_sim in np.where(~keep)[0]:
+            bad = {
+                str(params_names[i]): float(compsep_results_params[id_sim, i])
+                for i in spectral_col_idx
+                if abs(compsep_results_params[id_sim, i]) > outlier_threshold_spectral
+            }
+            logger.warning(f"  sim {id_sim} removed: {bad}")
     compsep_results_params = compsep_results_params[keep]
     param_res_list = param_res_list[keep]
     angle_errors = angle_errors[keep]

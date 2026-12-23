@@ -35,15 +35,21 @@ def mask_handler(manager: DataManager, config: Config):
             gal_key = config.masks_pars.gal_key
             index = get_args(ValidPlanckGalKey).index(gal_key)
             logger.info(f"Using Planck {gal_key!r} galactic mask ({index = })")
-            try:
-                logger.info(f"Downloading mask from {PLANCK_MASK_GALPLANE_URL}")
-                with urlopen(PLANCK_MASK_GALPLANE_URL) as _:
-                    # read only the requested field
-                    galactic_mask = hp.read_map(PLANCK_MASK_GALPLANE_URL, field=index)
-            except URLError as e:
-                msg = "Failed to acess URL for Planck galactic mask"
-                logger.error(msg)
-                raise RuntimeError(msg) from e
+            local_path = os.environ.get("MEGATOP_PLANCK_GALMASK")
+            if local_path and not Path(local_path).exists():
+                logger.warning(f"MEGATOP_PLANCK_GALMASK set but file not found: {local_path}")
+            if local_path and Path(local_path).exists():
+                logger.info(f"Reading local Planck mask {local_path}")
+                galactic_mask = hp.read_map(local_path, field=index)
+            else:
+                try:
+                    logger.info(f"Downloading mask from {PLANCK_MASK_GALPLANE_URL}")
+                    with urlopen(PLANCK_MASK_GALPLANE_URL) as _:
+                        galactic_mask = hp.read_map(PLANCK_MASK_GALPLANE_URL, field=index)
+                except URLError as e:
+                    msg = "Failed to access URL for Planck galactic mask"
+                    logger.error(msg)
+                    raise RuntimeError(msg) from e
             # Rotate from galactic to equatorial coordinates
             r = hp.Rotator(coord=["G", "C"])
             galactic_mask = r.rotate_map_pixel(galactic_mask)

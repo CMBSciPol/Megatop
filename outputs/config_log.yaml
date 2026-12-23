@@ -59,7 +59,6 @@ map_sets:
   passband_filename: ''
   nhits_map_path: SO_nominal
   angles_central_value_degrees: 0.0
-  angles_uncertainty_degrees: 0.1
 - freq_tag: 145
   exp_tag: SO-SAT
   beam: 17.0
@@ -69,7 +68,6 @@ map_sets:
   passband_filename: ''
   nhits_map_path: SO_nominal
   angles_central_value_degrees: 0.0
-  angles_uncertainty_degrees: 0.1
 - freq_tag: 225
   exp_tag: SO-SAT
   beam: 11.0
@@ -79,7 +77,6 @@ map_sets:
   passband_filename: ''
   nhits_map_path: SO_nominal
   angles_central_value_degrees: 0.0
-  angles_uncertainty_degrees: 0.1
 - freq_tag: 280
   exp_tag: SO-SAT
   beam: 9.0
@@ -89,7 +86,6 @@ map_sets:
   passband_filename: ''
   nhits_map_path: SO_nominal
   angles_central_value_degrees: 0.0
-  angles_uncertainty_degrees: 0.1
 masks_pars:
   nhits_map_name: nhits_map
   analysis_mask_name: common_analysis_mask
@@ -134,8 +130,9 @@ parametric_sep_pars:
     maxiter: 200
     ftol: 1.0e-16
   passband_int: false
-  use_bandpass: false
+  use_bandpass: true
   tophat_width: 0.3
+  use_hwp: false
   use_megabuster: true
   megabuster_options:
     max_steps_CG: 25
@@ -146,7 +143,7 @@ parametric_sep_pars:
     minimizer_options:
       cooldown: 5
       min_steps: 5
-    use_calibration_matrix: true
+    use_calibration_matrix: false
     use_hessienne: false
     use_hmc: false
     n_warm: 50
@@ -166,12 +163,12 @@ plot_pars:
 map_sim_pars:
   n_sim: 100
   sky_model:
-  - d0
-  - s0
+  - d1
+  - s1
   cmb_sim_no_pysm: true
   r_input: 0.0
   A_lens: 1.0
-  Birefringence: 0.3
+  Birefringence: 0.0
   cmb_seed: 1
   single_cmb: false
   filter_sims: false
@@ -183,11 +180,16 @@ map_sim_pars:
   TF_power_law_delta_ell: 1
   TF_n_sim: 2
   passband_int: false
+  bandpass_function: use_tophat
   tophat_width: 0.3
   use_miscalibration: true
+  HWP: true
+  HWP_correct_offset: true
+  HWP_correct_gain: true
+  HWP_offset_calibration: cmb
   DEBUG_noEmodes: false
 noise_sim_pars:
-  n_sim: 100
+  n_sim: 200
   include_nhits: true
   seed: 42
   experiments:
@@ -263,19 +265,19 @@ cl2r_pars:
   prior_bounds:
     A_{dust}:
     - 0.0
-    - 1.0
+    - 100.0
     A_{lens}:
     - 0.0
-    - 2.0
+    - 1000.0
     A_{sync}:
     - 0.0
     - 1.0
     r:
-    - -0.02
-    - 1.0
-    Birefringence:
     - -10.0
     - 10.0
+    Birefringence:
+    - -180.0
+    - 180.0
   load_model_spectra: true
   n_walkers: 300
   n_steps: 5000

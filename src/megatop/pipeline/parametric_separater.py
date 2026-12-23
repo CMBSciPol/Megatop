@@ -674,7 +674,6 @@ def megabuster_comp_sep(
             obsmat_operator_rhs=obsmat_operator_rhs,
             use_calibration_matrix = megabuster_options["use_calibration_matrix"],
             use_obsmat = megabuster_options["use_obsmat"],
-            # copie : perform_compsep vide ce dictionnaire avec pop()
             angles_prior_dict = copy.deepcopy(angles_prior_dict),
             angles_names = angles_names,
             use_preconditioner_diag=megabuster_options["use_preconditioner_diag"],
@@ -696,6 +695,7 @@ def megabuster_comp_sep(
             n_warm = megabuster_options["n_warm"],
             n_samples = megabuster_options["n_samples"],
             use_bandpass = config.parametric_sep_pars.use_bandpass,
+            use_hwp = config.parametric_sep_pars.use_hwp,
         )
         estimated_params = {str(name): res_low.x[i] for i, name in enumerate(res_low.params)}
         logger.info(f"Parameters estimated at nside {degraded_nside}: {estimated_params}")
@@ -704,89 +704,46 @@ def megabuster_comp_sep(
         first_guess_highres = estimated_params
         do_minimization_highres = False
 
-    if megabuster_options["use_beam_operator"]:
-        #res = mb.Back_BO.perform_compsep(
-        #res = mb.beam_compsep.perform_compsep(
-        res = mb.compsep.perform_compsep(
-            config,
-            manager,
-            first_guess_params=first_guess_highres,  # {"beta_dust": np.array(1.54), "beta_pl": np.array(-3.0)},
-            fixed_params={"temp_dust": 20.0},
-            sky_map=freq_maps_preprocessed_QU_masked,
-            real_sky_map=real_freq_maps_preprocessed_QU_masked,
-            frequencies=np.array(config.frequencies),
-            invN_matrix=invN_matrix,
-            real_invN_matrix=real_invN_matrix,
-            do_minimization=do_minimization_highres,
-            binary_mask=binary_mask,
-            #binary_mask=None,
-            obs_mat_operator=None,
-            obsmat_operator_rhs=obsmat_operator_rhs,
-            use_calibration_matrix = megabuster_options["use_calibration_matrix"],
-            use_obsmat = megabuster_options["use_obsmat"],
-            angles_prior_dict = copy.deepcopy(angles_prior_dict),
-            angles_names = angles_names,
-            use_preconditioner_diag=megabuster_options["use_preconditioner_diag"],
-            use_preconditioner_pinv=megabuster_options["use_preconditioner_pinv"],
-            central_freq_op=central_freq_op,
-            matrix_precond=matrix_precond,
-            solver_name=solver_name,
-            dictionary_parameters_minimization=dict_parameters_minimization,
-            dictionary_parameters_CG={
-                "max_steps_CG": megabuster_options["max_steps_CG"],
-                "tol_CG": megabuster_options["tol_CG"],
-            },
-            ordering_parameter=ordering_pars+angles_names,
-            ordering_component=components,
-            dust_nu0=150.0,
-            synchrotron_nu0=150.0,
-            # components_list=components, #TODO: For future when no_synch options is merged in megabuster
-            use_hessienne = megabuster_options["use_hessienne"] and res_low is None,
-            use_hmc = megabuster_options["use_hmc"] and res_low is None,
-            n_warm = megabuster_options["n_warm"],
-            n_samples = megabuster_options["n_samples"],
-            use_bandpass = config.parametric_sep_pars.use_bandpass,
-        )
-    else:
-        res = mb.compsep.perform_compsep(
-            config,
-            manager,
-            first_guess_params=first_guess_highres,  # {"beta_dust": np.array(1.54), "beta_pl": np.array(-3.0)},
-            fixed_params={"temp_dust": 20.0},
-            sky_map=freq_maps_preprocessed_QU_masked,
-            real_sky_map=real_freq_maps_preprocessed_QU_masked,
-            frequencies=np.array(config.frequencies),
-            invN_matrix=invN_matrix,
-            real_invN_matrix=real_invN_matrix,
-            do_minimization=do_minimization_highres,
-            binary_mask=binary_mask,
-            obs_mat_operator=None,
-            obsmat_operator_rhs=obsmat_operator_rhs,
-            use_calibration_matrix = megabuster_options["use_calibration_matrix"],
-            use_obsmat = megabuster_options["use_obsmat"],
-            angles_prior_dict = copy.deepcopy(angles_prior_dict),
-            angles_names = angles_names,
-            use_preconditioner_diag=megabuster_options["use_preconditioner_diag"],
-            use_preconditioner_pinv=megabuster_options["use_preconditioner_pinv"],
-            central_freq_op=central_freq_op,
-            matrix_precond=matrix_precond,
-            solver_name=solver_name,
-            dictionary_parameters_minimization=dict_parameters_minimization,
-            dictionary_parameters_CG={
-                "max_steps_CG": megabuster_options["max_steps_CG"],
-                "tol_CG": megabuster_options["tol_CG"],
-            },
-            ordering_parameter=ordering_pars+angles_names,
-            ordering_component=components,
-            dust_nu0=150.0,
-            synchrotron_nu0=150.0,
-            # components_list=components, #TODO: For future when no_synch options is merged in megabuster
-            use_hessienne = megabuster_options["use_hessienne"] and res_low is None,
-            use_hmc = megabuster_options["use_hmc"] and res_low is None,
-            n_warm = megabuster_options["n_warm"],
-            n_samples = megabuster_options["n_samples"],
-            use_bandpass = config.parametric_sep_pars.use_bandpass,
-        )
+    res = mb.compsep.perform_compsep(
+        config,
+        manager,
+        first_guess_params=first_guess_highres,  # {"beta_dust": np.array(1.54), "beta_pl": np.array(-3.0)},
+        fixed_params={"temp_dust": 20.0},
+        sky_map=freq_maps_preprocessed_QU_masked,
+        real_sky_map=real_freq_maps_preprocessed_QU_masked,
+        frequencies=np.array(config.frequencies),
+        invN_matrix=invN_matrix,
+        real_invN_matrix=real_invN_matrix,
+        do_minimization=do_minimization_highres,
+        binary_mask=binary_mask,
+        obs_mat_operator=None,
+        obsmat_operator_rhs=obsmat_operator_rhs,
+        use_calibration_matrix = megabuster_options["use_calibration_matrix"],
+        use_obsmat = megabuster_options["use_obsmat"],
+        angles_prior_dict = copy.deepcopy(angles_prior_dict),
+        angles_names = angles_names,
+        use_preconditioner_diag=megabuster_options["use_preconditioner_diag"],
+        use_preconditioner_pinv=megabuster_options["use_preconditioner_pinv"],
+        central_freq_op=central_freq_op,
+        matrix_precond=matrix_precond,
+        solver_name=solver_name,
+        dictionary_parameters_minimization=dict_parameters_minimization,
+        dictionary_parameters_CG={
+            "max_steps_CG": megabuster_options["max_steps_CG"],
+            "tol_CG": megabuster_options["tol_CG"],
+        },
+        ordering_parameter=ordering_pars+angles_names,
+        ordering_component=components,
+        dust_nu0=150.0,
+        synchrotron_nu0=150.0,
+        # components_list=components, #TODO: For future when no_synch options is merged in megabuster
+        use_hessienne = megabuster_options["use_hessienne"] and res_low is None,
+        use_hmc = megabuster_options["use_hmc"] and res_low is None,
+        n_warm = megabuster_options["n_warm"],
+        n_samples = megabuster_options["n_samples"],
+        use_bandpass = config.parametric_sep_pars.use_bandpass,
+        use_hwp = config.parametric_sep_pars.use_hwp,
+    )
 
     if res_low is not None:
         # Statut de la minimisation (faite à basse résolution) et sorties éventuelles
@@ -847,6 +804,7 @@ def megabuster_comp_sep(
             synchrotron_nu0=150.0,
             is_noise_map = False,
             use_bandpass = config.parametric_sep_pars.use_bandpass,
+            use_hwp = config.parametric_sep_pars.use_hwp,
         )
         res.s = res_cut.s
 
@@ -890,9 +848,6 @@ def megabuster_comp_sep(
         logger.info(f"Propagating true noise with estimated params: {estimated_params}")
 
         compsep_func = (
-            #mb.beam_compsep.perform_compsep
-            #if megabuster_options["use_beam_operator"]
-            #else mb.compsep.perform_compsep
             mb.compsep.perform_compsep
         )
         with Timer("compsep-true-noise"):

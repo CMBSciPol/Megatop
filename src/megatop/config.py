@@ -338,6 +338,10 @@ class CompSepConfig(StrictModel):
     tophat_width around each freq_tag (megabuster only)."""
     tophat_width: float = 0.3
     """Relative width of the top-hat passbands, used when use_bandpass is True."""
+    use_hwp: bool = False
+    """If True, the HWP operator is included in the compsep mixing matrix (megabuster only)."""
+    hwp_model: Literal["stack", "tf"] = "stack"
+    """HWP model in the compsep mixing matrix when use_hwp is True: "stack" or "tf"."""
     use_megabuster: bool = False  # Modification megabuster
     megabuster_options: _MEGABUSTEROptions = Factory(_MEGABUSTEROptions)  # Modification megabuster
 
@@ -423,6 +427,28 @@ class MapSimConfig(StrictModel):
     tophat_width: float = 0.3
     """Relative width of the top-hat passbands, used when bandpass_function is "use_tophat"."""
     use_miscalibration: bool = False
+    HWP: bool = False
+    """If True, the sky of each channel goes through the demodulated (4f) HWP stack model at each
+    integration frequency of its bandpass before integration (MF and UHF channels only)."""
+    HWP_model: Literal["stack", "tf"] = "stack"
+    """HWP model used when HWP is True: "stack" (3-plate sapphire stack of kwitchi) or "tf"
+    (transfer matrix of kwitchi, anti-reflection coatings included, normal incidence; needs
+    kwitchi installed)."""
+    HWP_correct_offset: bool = True
+    """If True (and HWP is True), each channel is rotated back by its effective HWP angle
+    ψ_c = ½·atan2(Σ W b, Σ W a), measured on the CMB (flat in K_CMB). Only the chromatic part
+    of the HWP rotation is left. If False, the full HWP offset (~60 deg) is kept."""
+    HWP_correct_gain: bool = True
+    """If True (and HWP is True), each channel is divided by its effective HWP gain
+    ρ_c = √((Σ W a)² + (Σ W b)²), measured on the CMB (polarization efficiency calibration).
+    Independent of HWP_correct_offset. If False, the channel keeps the ~1-3% loss of polarized
+    amplitude of the HWP."""
+    HWP_offset_calibration: Literal["cmb", "sky"] = "cmb"
+    """Source of the angle removed when HWP_correct_offset is True.
+    "cmb": angle of the CMB (flat in K_CMB): the CMB is left with no net rotation.
+    "sky": same formula phi_c = atan2(sum W b S, sum W a S), with S the spectrum of the total
+    polarized sky over the full sky, S(nu) = sqrt(<Q^2 + U^2>(nu)) (CMB + foregrounds): the CMB
+    keeps a small net rotation."""
     DEBUG_noEmodes: bool = False
     """Debuging param: sets EE and TE CMB power spectra to 0 in the mocker, in particular in the mock.get_Cl_CMB_model_from_manager() function"""
 

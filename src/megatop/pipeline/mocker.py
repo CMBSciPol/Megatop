@@ -17,8 +17,10 @@ from megatop import Config, DataManager
 from megatop.utils import Timer, function_timer, logger, mask, mock, passband
 from megatop.utils.mpi import get_world
 from megatop.utils.TF_utils import get_alms_from_cls, power_law_cl
-from furax.obs.stokes import Stokes
+from megatop.utils.HWP import HWPDemodOperator
+from furax.obs.stokes import Stokes, StokesIQU
 from furax.obs.operators._beam_operator import BeamOperator
+from megabuster.BandpassOperator import BandpassOperator
 
 if TYPE_CHECKING:
     from mpi4py.MPI import Comm
@@ -157,6 +159,67 @@ def get_foregrounds(config: Config) -> NDArray:
     )
     logger.debug(f"Foreground map has shape {fg_freq_maps.shape}")
     return fg_freq_maps
+
+
+def is_hf(map_set) -> bool:
+    return map_set.freq_tag > 200
+
+
+@function_timer("get-sky-hwp")
+def get_sky_hwp(config: Config, cmb: NDArray) -> NDArray:
+    """Ciel (CMB + avant-plans) vu à travers la HWP démodulée, intégré sur la bande de chaque canal.
+
+    Pour chaque canal : ciel aux fréquences d'intégration ν_k, HWP H(ν_k), puis intégration
+    Bp. On peut ensuite calibrer le canal sur le CMB, qui y subit ρ_c·R(φ_c), avec deux
+    options indépendantes :
+        map_sim_pars.HWP_correct_offset : retire la rotation effective φ_c (angle) ;
+        map_sim_pars.HWP_correct_gain   : divise par le gain ρ_c (efficacité de polarisation).
+    Avec les deux, le CMB ressort inchangé et il ne reste que la partie chromatique
+    (rotation et gain résiduels des avant-plans).
+
+    Returns:
+        Cartes IQU de forme (n_channels, 3, npix).
+    """
+    fg_nu = mock.generate_monochromatic_fgs_pysm(
+        config.map_sets, config.nside, config.lmax, config.map_sim_pars.sky_model
+    )
+    sky = []
+    for map_set, fg in zip(config.map_sets, fg_nu):
+        # ciel total à chaque ν : fg(ν) + CMB
+        sky_nu = StokesIQU(i=fg.i + cmb[0], q=fg.q + cmb[1], u=fg.u + cmb[2])
+
+        # bande du canal : sert pour la grille de H ET pour l'intégration
+        bp = [(np.atleast_1d(map_set.frequency), np.atleast_1d(map_set.weight))]
+        nus = BandpassOperator.integration_frequencies(bp)
+        Bp = BandpassOperator.create_from_samples(bp, in_structure=sky_nu.structure, units='K_CMB')
+
+        if np.max(nus) < 60.0:  # LF : pas d'empilement LF, HWP idéale comme dans la compsep (lf_max)
+            d = Bp(sky_nu)
+            q_c, u_c = d.q[0], d.u[0]
+        else:
+            H = HWPDemodOperator.create(
+                nus, sky_nu.structure, is_hf=is_hf(map_set), model=config.map_sim_pars.HWP_model
+            )
+            d = (Bp @ H)(sky_nu)
+            q_c, u_c = d.q[0], d.u[0]
+            correct_rotation = config.map_sim_pars.HWP_correct_offset
+            correct_gain = config.map_sim_pars.HWP_correct_gain
+            if correct_rotation or correct_gain:
+                # Calibration du canal sur le CMB : le canal applique au CMB ρ_c·R(φ_c).
+                # Chaque partie de l'inverse R(-φ_c)/ρ_c s'applique séparément.
+                phi_c, rho_c = mock.hwp_channel_offset(Bp, H, sky_nu.structure)
+                if correct_rotation:
+                    q_c, u_c = mock.rotate_qu(q_c, u_c, -phi_c)  # calibration de l'angle
+                if correct_gain:
+                    q_c, u_c = q_c / rho_c, u_c / rho_c          # calibration du gain
+                logger.info(
+                    f"HWP {map_set.name} (modèle {config.map_sim_pars.HWP_model}): ψ_c = {np.degrees(phi_c) / 2:.3f} deg "
+                    f"(rotation QU φ_c = {np.degrees(phi_c):.3f} deg) "
+                    f"{'retiré' if correct_rotation else 'NON corrigé'} ; "
+                    f"ρ_c = {rho_c:.4f} {'corrigé' if correct_gain else 'NON corrigé'}"
+                )
+        sky.append(np.stack([np.asarray(d.i[0]), np.asarray(q_c), np.asarray(u_c)]))
+    return np.array(sky)  # (n_ch, 3, npix)
 
 
 @function_timer("load-obsmats")
@@ -404,7 +467,13 @@ def func_signal(
 
     # generate the components
     cmb = get_cmb(manager, config, id_sim=id_sim)
-    fg = get_foregrounds(config)
+    if config.map_sim_pars.HWP:
+        # CMB + avant-plans à travers la HWP, déjà intégrés sur les bandes
+        sky = get_sky_hwp(config, cmb)
+    else:
+        fg = get_foregrounds(config)
+        # broadcast CMB to all frequencies
+        sky = cmb[None, ...] + fg
     noise = get_noise(
         config,
         binary_mask,
@@ -412,9 +481,6 @@ def func_signal(
         id_sim=id_sim,
         extra_seed=config.map_sim_pars.cmb_seed,
     )
-
-    # broadcast CMB to all frequencies
-    sky = cmb[None, ...] + fg # + noise
 
     # apply beam and pixel window function correction
     with Timer("beam-freq-maps"):
