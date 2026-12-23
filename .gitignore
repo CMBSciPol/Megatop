@@ -172,3 +172,4 @@ cython_debug/
 *.dat
 *.npz
 *.npy
+core-*

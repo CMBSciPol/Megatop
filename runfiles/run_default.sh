@@ -29,6 +29,8 @@ export OMPI_MCA_pmix=^s1,s2
 #export EQX_ON_ERROR=nan
 export JAX_ENABLE_X64=1
 export PYTHONFAULTHANDLER=1
+export JAX_PLATFORMS=cpu
+export DUCC0_NUM_THREADS=$SLURM_CPUS_PER_TASK
 
 # --- Environnement Python ---
 #UV_ENV=/lustre/fsn1/projects/rech/rzt/und55eg/venvs/uv_env
@@ -63,29 +65,29 @@ echo "Babinks 2?"
 echo "------------------------------------------------------------"
 echo "|                        MASK-HANDLER                      |"
 echo "------------------------------------------------------------"
-env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-mask-run) --config ${PARAM_FILE}
+#env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-mask-run) --config ${PARAM_FILE}
 #megatop-mask-run --config ${PARAM_FILE}
 echo ""
 echo ""
 echo "Plotting mask outputs"
-env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-mask-plot) --config ${PARAM_FILE}
+#env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-mask-plot) --config ${PARAM_FILE}
 #megatop-mask-plot --config ${PARAM_FILE}
 
 echo "------------------------------------------------------------"
 echo "|                       BINNING-MAKER                      |"
 echo "------------------------------------------------------------"
-env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-binning-run) --config ${PARAM_FILE}
+#env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-binning-run) --config ${PARAM_FILE}
 echo ""
 echo ""
 
 echo "------------------------------------------------------------"
 echo "|                           MOCKER                         |"
 echo "------------------------------------------------------------"
-env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-mock-run) --config ${PARAM_FILE}
+#env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-mock-run) --config ${PARAM_FILE}
 echo ""
 echo ""
 echo "Plotting mocker outputs"
-env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-mock-plot) --config ${PARAM_FILE}
+#env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-mock-plot) --config ${PARAM_FILE}
 
 echo "------------------------------------------------------------"
 echo "|            TRANSFER FUNCTION COMPUTATION                  |"
@@ -97,49 +99,49 @@ echo ""
 echo "------------------------------------------------------------"
 echo "|                       PRE-PROCESSER                      |"
 echo "------------------------------------------------------------"
-env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-preproc-run) --config ${PARAM_FILE}
+#env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-preproc-run) --config ${PARAM_FILE}
 echo ""
 echo ""
 echo "Plotting pre-processer outputs"
-env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-preproc-plot) --config ${PARAM_FILE}
+#env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-preproc-plot) --config ${PARAM_FILE}
 
 echo "------------------------------------------------------------"
 echo "|                  NOISE PREPROCESSING                     |"
 echo "------------------------------------------------------------"
-env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-noise-preproc-run) --config ${PARAM_FILE}
+#env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-noise-preproc-run) --config ${PARAM_FILE}
 
 echo "------------------------------------------------------------"
 echo "|                NOISE-COVARIANCE COMPUTATION              |"
 echo "------------------------------------------------------------"
-env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-noisecov-run) --config ${PARAM_FILE}
+#env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-noisecov-run) --config ${PARAM_FILE}
 echo ""
 echo ""
 echo "Plotting noise covariance outputs"
-env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-noisecov-plot) --config ${PARAM_FILE}
+#env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-noisecov-plot) --config ${PARAM_FILE}
 
 echo "------------------------------------------------------------"
 echo "|                    COMPONENT SEPARATION                  |"
 echo "------------------------------------------------------------"
-env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-compsep-run) --config ${PARAM_FILE}
+#env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-compsep-run) --config ${PARAM_FILE}
 echo ""
 echo ""
 echo "Plotting component separater outputs"
-env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-compsep-plot) --config ${PARAM_FILE}
+#env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-compsep-plot) --config ${PARAM_FILE}
 
 echo "------------------------------------------------------------"
 echo "|                     SPECTRA ESTIMATION                   |"
 echo "------------------------------------------------------------"
-env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-map2cl-run) --config ${PARAM_FILE}
+#env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-map2cl-run) --config ${PARAM_FILE}
 echo ""
 echo ""
 echo "Plotting spectra estimater outputs"
-env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-map2cl-plot) --config ${PARAM_FILE}
+#env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-map2cl-plot) --config ${PARAM_FILE}
 
 echo "------------------------------------------------------------"
 echo "|                  NOISE SPECTRA ESTIMATION                |"
 echo "------------------------------------------------------------"
 #env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-noisespectra-run) --config ${PARAM_FILE} --n_noise 25 --start_noise 25
-env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-noisespectra-run) --config ${PARAM_FILE}
+#env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-noisespectra-run) --config ${PARAM_FILE}
 echo ""
 echo ""
 echo "Plotting noise spectra estimater outputs"
@@ -148,11 +150,11 @@ env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1
 echo "------------------------------------------------------------"
 echo "|            COSMOLOGICAL PARAMETERS ESTIMATION            |"
 echo "------------------------------------------------------------"
-env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-cl2r-run) --config ${PARAM_FILE}
+#env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-cl2r-run) --config ${PARAM_FILE}
 echo ""
 echo ""
 echo "Plotting r statistics"
 #env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-cl2r-plot) --config ${PARAM_FILE}
 echo ""
 echo "Plotting mcmc results statistics"
-env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-cl2r_mcmc-plot) --config ${PARAM_FILE}
+#env LD_PRELOAD=/usr/lib64/slurm/libslurmfull.so srun --overlap --mem=35000M -n 1 python $(which megatop-cl2r_mcmc-plot) --config ${PARAM_FILE}

@@ -628,7 +628,7 @@ def megabuster_comp_sep(
     degraded_nside = config.noise_cov_pars.degraded_nside
     res_low = None
     first_guess_highres = first_guess
-    do_minimization_highres = True
+    do_minimization_highres = False
     print("degraded_nside :", degraded_nside)
     
     if degraded_nside is not None and degraded_nside != config.nside:
@@ -701,8 +701,8 @@ def megabuster_comp_sep(
         logger.info(f"Parameters estimated at nside {degraded_nside}: {estimated_params}")
 
         # À config.nside : pas de minimisation, on applique les paramètres estimés
-        first_guess_highres = estimated_params
-        do_minimization_highres = False
+        #first_guess_highres = estimated_params
+        #do_minimization_highres = False
     else:
         res = mb.compsep.perform_compsep(
             config,

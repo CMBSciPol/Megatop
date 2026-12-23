@@ -238,7 +238,7 @@ def plot_dust_bias_vs_true(manager, config, id_sim=None, dust_nu0=150.0):
     for exp in experiments:
         binary_mask |= hp.read_map(manager.path_to_binary_mask(exp)).astype(bool)
     analysis_mask = hp.read_map(manager.path_to_joint_analysis_mask)
-    nmt_bins = load_nmt_binning(manager)
+    nmt_bins = load_nmt_binning(manager)s
     wsp = initialize_nmt_workspace(
         nmt_bins=nmt_bins,
         analysis_mask=analysis_mask,
@@ -388,14 +388,14 @@ def main():
 
     plot_map2cl(manager, id_sim=id_sim)
 
-    logger.info("Plotting CMB bias vs true CMB...")
-    plot_cmb_bias_vs_true(manager, config, id_sim=id_sim)
+    #logger.info("Plotting CMB bias vs true CMB...")
+    #plot_cmb_bias_vs_true(manager, config, id_sim=id_sim)
 
-    logger.info("Plotting dust bias vs true dust...")
-    plot_dust_bias_vs_true(manager, config, id_sim=id_sim, dust_nu0=150.0)
+    #logger.info("Plotting dust bias vs true dust...")
+    #plot_dust_bias_vs_true(manager, config, id_sim=id_sim, dust_nu0=150.0)
 
-    logger.info("Plotting theoretical vs measured component noise...")
-    plot_noise_theory_vs_measured(manager, config)
+    #logger.info("Plotting theoretical vs measured component noise...")
+    #plot_noise_theory_vs_measured(manager, config)
 
     timer.stop("map2cl_plotter")
 

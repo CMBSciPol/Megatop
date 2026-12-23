@@ -89,8 +89,8 @@ masks_pars:
   galactic_mask_name: galactic_mask
   nhits_map_name: nhits_map
   sources_mask_name: sources_mask
-  include_galactic: false
-  include_sources: false
+  include_galactic: False
+  include_sources: False
   input_sources_mask: null
   apod_radius: 10.0
   apod_radius_point_source: 4.0
@@ -101,13 +101,13 @@ masks_pars:
   mock_nsources: 100
   mock_sources_hole_radius: 4.0
   #uniform_coverage_exp_tags: ["LiteBIRD"]
-  uniform_coverage_exp_tags: ["SO-SAT"]
+  #uniform_coverage_exp_tags: ["SO-SAT"]
 
 noise_cov_pars:
   save_preprocessed_noise_maps: true
   #degraded_nside: 64
 noise_sim_pars:
-  include_nhits: False
+  include_nhits: True
   n_sim: 100
   experiments: 
     SO-SAT:

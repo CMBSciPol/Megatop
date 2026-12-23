@@ -34,12 +34,16 @@ FILTER_BOUNDS = {
 # ---------------------------------------------------------------------------
 # Masque des spectres :
 #   tight_mask = False -> masque d'analyse apodisé (et pondéré par les hits) d'origine
-#   tight_mask = True  -> 1 sur la zone où l'apodisation n'agit plus, 0 ailleurs :
-#                         masque binaire (union des expériences) érodé de apod_radius
-#                         (config.masks_pars.apod_radius), c'est-à-dire sans la bande apodisée.
+#   tight_mask = True  -> masque binaire (union des expériences) érodé de tight_erosion_deg :
+#                         1 à plus de tight_erosion_deg du bord, 0 ailleurs.
+#                         tight_erosion_deg = 0 -> masque binaire entier.
+#                         Puis apodisation NaMaster (tight_apod_deg, apod_type de la config) VERS L'INTÉRIEUR
+#                         du masque érodé : nécessaire pour purify_b (dérivées du masque nulles au bord).
 # Le masque joint est pondéré par les hits (max < 1, pas de plateau), d'où le passage par le binaire.
 # ---------------------------------------------------------------------------
-tight_mask = False
+tight_mask = True
+tight_erosion_deg = 0.0   # largeur (deg) retirée à partir du bord du masque binaire, si tight_mask = True
+tight_apod_deg = 5.0     # rayon d'apodisation (deg) du masque érodé, vers l'intérieur, si tight_mask = True
 
 
 def get_analysis_mask(manager, config):
@@ -53,17 +57,41 @@ def get_analysis_mask(manager, config):
     neigh = hp.get_all_neighbours(nside, np.arange(binary.size))
     outside_neigh = np.any(np.where(neigh >= 0, ~binary[neigh], False), axis=0)
     edge = np.where(binary & outside_neigh)[0]
-    # érosion : on retire tout pixel à moins de apod_radius d'un pixel du bord
-    radius = np.radians(config.masks_pars.apod_radius)
-    tight = binary.copy()
-    vx, vy, vz = hp.pix2vec(nside, edge)
-    for k in range(edge.size):
-        tight[hp.query_disc(nside, (vx[k], vy[k], vz[k]), radius)] = False
+    # érosion : on retire tout pixel à moins de tight_erosion_deg d'un pixel du bord
+    # (distance au pixel de bord le plus proche, par arbre k-d sur les vecteurs unitaires)
+    from scipy.spatial import cKDTree
+    radius_deg = tight_erosion_deg
+    radius = np.radians(radius_deg)
+    inside = np.where(binary)[0]
+    tree = cKDTree(np.array(hp.pix2vec(nside, edge)).T)
+    chord, _ = tree.query(np.array(hp.pix2vec(nside, inside)).T)
+    dist = 2 * np.arcsin(np.clip(chord / 2, 0.0, 1.0))                 # distance angulaire (rad)
+    tight = np.zeros_like(binary)
+    tight[inside[dist >= radius]] = True
     if not tight.any():
-        raise RuntimeError("tight_mask : plus aucun pixel après érosion de apod_radius")
-    logger.info(f"tight_mask : f_sky binaire {binary.mean():.4f} -> {tight.mean():.4f} "
-                f"(érosion de {config.masks_pars.apod_radius} deg)")
-    return tight.astype(np.float64)
+        raise RuntimeError(f"tight_mask : plus aucun pixel après érosion de {radius_deg} deg "
+                           f"(distance max au bord dans le masque = {np.degrees(dist.max()):.1f} deg)")
+    # apodisation du masque érodé (le pymaster fait décroître le masque vers l'intérieur)
+    import pymaster as nmt
+    apod = nmt.mask_apodization(tight.astype(np.float64), tight_apod_deg,
+                                apotype=config.masks_pars.apod_type)
+    if not np.any(apod > 0):
+        raise RuntimeError(f"tight_mask : plus aucun pixel après érosion {radius_deg} deg "
+                           f"+ apodisation {tight_apod_deg} deg")
+    # carte de contrôle : valeur du masque final dans le masque binaire, gris hors masque binaire
+    plot_dir = manager.path_to_spectra_plots
+    plot_dir.mkdir(parents=True, exist_ok=True)
+    show = apod.copy()
+    show[~binary] = hp.UNSEEN
+    with plt.rc_context({"text.usetex": False}):
+        hp.mollview(show, min=0, max=1, cmap="viridis",
+                    title=f"tight_mask : érosion {radius_deg:g} deg + apod {tight_apod_deg:g} deg "
+                          f"{config.masks_pars.apod_type}, f_sky {binary.mean():.4f} -> {apod.mean():.4f}")
+        plt.savefig(plot_dir / f"tight_mask_ero{radius_deg:g}_apo{tight_apod_deg:g}deg.png", dpi=150)
+        plt.close()
+    logger.info(f"tight_mask : f_sky binaire {binary.mean():.4f} -> érodé {tight.mean():.4f} "
+                f"-> apodisé {apod.mean():.4f} (érosion {radius_deg} deg, apod {tight_apod_deg} deg)")
+    return apod
 
 
 def filtered_sims(manager, config):
