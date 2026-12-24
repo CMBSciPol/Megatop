@@ -251,11 +251,6 @@ def weighted_comp_sep(manager: DataManager, config: Config, id_sim: int | None =
 
     A = MixingMatrix(*components)
     if config.parametric_sep_pars.passband_int:
-        config.map_sets = passband.passband_constructor(
-            config, manager, passband_int=config.parametric_sep_pars.passband_int
-        )
-        passbands_norm = passband.fgbuster_passband(config.map_sets)
-        instrument = {"frequency": passbands_norm}
         A_ev = A.evaluator(instrument["frequency"])
     else:
         instrument = {"frequency": config.frequencies}

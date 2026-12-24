@@ -82,10 +82,6 @@ def test_shape_fg_map(fake_pysm_sky):
         MapSetConfig(freq_tag=100, exp_tag="test", nhits_map_path="SO_nominal", beam=10.0),
         MapSetConfig(freq_tag=200, exp_tag="test", nhits_map_path="SO_nominal", beam=10.0),
     ]
-    map_sets[0].frequency = 100
-    map_sets[0].weight = 1
-    map_sets[1].frequency = 200
-    map_sets[1].weight = 1
     freq_maps = mock.generate_map_fgs_pysm(map_sets, 2 * NSIDE, ["d0"], HEALPIX)
     assert fake_pysm_sky.call_count == 1  # the stub ran, not the real pysm3.Sky
     assert (
@@ -161,8 +157,6 @@ def test_beam_car(tmp_path):
 def test_fg_car(tmp_path):
     cfg, shape = make_car_config(tmp_path)
     map_sets = [MapSetConfig(freq_tag=100, exp_tag="test", nhits_map_path="SO_nominal", beam=10.0)]
-    map_sets[0].frequency = 100
-    map_sets[0].weight = 1
     fg = mock.generate_map_fgs_pysm(map_sets, cfg.lmax, ["d0"], cfg.landscape)
     assert isinstance(fg, enmap.ndmap)
     assert fg.shape == (1, 3, *shape[-2:])
