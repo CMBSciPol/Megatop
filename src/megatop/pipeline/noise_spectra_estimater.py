@@ -6,9 +6,10 @@ import numpy as np
 
 from megatop import Config, DataManager
 from megatop.utils import Timer, logger
-from megatop.utils.beam import gaussian_bl
+from megatop.utils.beam import get_effective_beam
 from megatop.utils.binning import load_nmt_binning
 from megatop.utils.mpi import MPISUM, get_world
+from megatop.utils.reconstruction import reconstruct_components
 from megatop.utils.spectra import (
     compute_auto_cross_cl_from_maps_dict,
     initialize_nmt_workspace,
@@ -17,13 +18,12 @@ from megatop.utils.spectra import (
 from megatop.utils.utils import MemoryUsage
 
 
-def init_workspace(config: Config, manager: DataManager):
+def init_workspace(config: Config, manager: DataManager, id_sim_sky: int | None = None):
     analysis_mask = config.landscape.read_map(manager.path_to_analysis_mask)
     nmt_bins = load_nmt_binning(manager)
 
-    # Effective beam: preprocessed maps (hence all components after compsep) carry the
-    # common beam and no pixel window.
-    effective_beam_CMB = gaussian_bl(config.pre_proc_pars.common_beam_correction, config.lmax)[1]
+    # Component maps carry no pixel window, their beam depends on the reconstruction.
+    effective_beam_CMB = get_effective_beam(config, manager, id_sim_sky)
     # Initializing workspace
     with Timer("init-namaster-workspace"):
         workspace = initialize_nmt_workspace(
@@ -68,7 +68,11 @@ def noise_spectra_estimator(
     binary_mask = config.landscape.read_map(manager.path_to_binary_mask).astype(bool)
 
     # Loading component separation operator
-    W_maxL = np.load(manager.get_path_to_compsep_results(id_sim_sky), allow_pickle=True)["W_maxL"]
+    reconstruction = config.parametric_sep_pars.reconstruction
+    W_key = "W_ell" if reconstruction == "per_ell_weights" else "W_maxL"
+    with np.load(manager.get_path_to_compsep_results(id_sim_sky), allow_pickle=True) as results:
+        W = {W_key: results[W_key]}
+    W_maxL = W.get("W_maxL")
 
     # Loading bin info from map2cl step:
     nmt_bins = load_nmt_binning(manager)
@@ -141,16 +145,13 @@ def noise_spectra_estimator(
         logger.info(f"in = {rank_realisation_list}")
 
         logger.info("Loading pre-processed noise maps")
-        noise_freq_maps_preprocessed = np.load(manager.get_path_to_preprocessed_noise_maps(id_real))
+        if reconstruction == "common_beam":
+            noise = np.load(manager.get_path_to_preprocessed_noise_maps(id_real))
+        else:
+            noise = np.load(manager.get_path_to_native_noise(id_real))
 
-        # Applying component-separation operator (W_maxL carries a flat pixel axis)
-        noise_QU = config.landscape.flatten_pix(noise_freq_maps_preprocessed[:, 1:])
-        noise_map_post_compsep = np.einsum(
-            "ifsp,fsp->isp",
-            W_maxL,
-            noise_QU,
-        )  # slicing noise to remove T #TODO: Any speed improvement ?
-        noise_map_post_compsep = config.landscape.unflatten_pix(noise_map_post_compsep)
+        # Same combination of the frequencies as for the signal
+        noise_map_post_compsep = reconstruct_components(config, W, noise)
         noise_map_post_compsep *= binary_mask
 
         # TODO: update keys wrt relevant components once implemented in compsep step
@@ -221,9 +222,12 @@ def main():
     manager = DataManager(config)
 
     world, rank, size = get_world()
-    workspace_nmt, effective_beam_CMB = init_workspace(
-        config, manager
-    )  # Initialize the workspace once and for all (WARNING WHEN WE'LL NEED EFFECTIVE BEAMS !!!!!)
+    # The effective beam, hence the workspace, only depends on the sky simulation for native_beams
+    per_sim_beam = config.parametric_sep_pars.reconstruction == "native_beams"
+    first_sim = args.sim
+    if first_sim is None and config.map_sim_pars.n_sim > 0:
+        first_sim = 0
+    workspace_nmt, effective_beam_CMB = init_workspace(config, manager, first_sim)
     if rank == 0:
         manager.create_output_dirs(config.map_sim_pars.n_sim, config.noise_sim_pars.n_sim)
 
@@ -238,6 +242,8 @@ def main():
         noise_spectra_estimator(config, manager, workspace_nmt, effective_beam_CMB)
     else:
         for i in range(n_sim_sky):
+            if per_sim_beam and i > 0:
+                workspace_nmt, effective_beam_CMB = init_workspace(config, manager, i)
             result = noise_spectra_estimator(config, manager, workspace_nmt, effective_beam_CMB, i)
             logger.info(
                 f"Finished noise spectra estimation for sky simulation {result + 1}/{n_sim_sky}"

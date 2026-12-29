@@ -7,7 +7,9 @@ can fan out one job per noise realisation. Each invocation:
 * applies the common-beam / nside preprocessing,
 * saves the preprocessed noise maps to disk,
 * (if `use_harmonic_compsep`) computes the namaster noise spectra and the
-  TF-corrected ``nl`` contribution, then saves the binned + unbinned spectra.
+  TF-corrected ``nl`` contribution, then saves the binned + unbinned spectra,
+* (if `reconstruction` is not `common_beam`) saves the native-resolution noise maps or alms,
+  and for `per_ell_weights` their noise spectra.
 
 The aggregator (``megatop-noisecov-run``) then averages these per-realisation
 contributions into the final pixel + harmonic noise covariance.
@@ -25,7 +27,8 @@ from megatop.utils import Timer, logger
 from megatop.utils.beam import get_bls
 from megatop.utils.binning import load_nmt_binning
 from megatop.utils.mpi import get_world
-from megatop.utils.preproc import common_beam_and_nside
+from megatop.utils.preproc import common_beam_and_nside, read_input_maps
+from megatop.utils.reconstruction import noise_pseudo_cl, save_native
 from megatop.utils.spectra import initialize_nmt_workspace, spectra_from_namaster
 
 
@@ -191,6 +194,15 @@ def noise_preprocess_realisation(config: Config, manager: DataManager, id_sim: i
         np.save(out_nl, nl_binned)
         logger.info(f"Saving unbinned nl contribution to {out_nl_unbinned}")
         np.save(out_nl_unbinned, nl_unbinned)
+
+    reconstruction = config.parametric_sep_pars.reconstruction
+    if reconstruction != "common_beam":
+        noise_maps = read_input_maps(manager.get_noise_maps_filenames(id_sim), config.landscape)
+        native = save_native(config, manager.get_path_to_native_noise(id_sim), noise_maps)
+        if reconstruction == "per_ell_weights":
+            analysis_mask = config.landscape.read_map(manager.path_to_analysis_mask)
+            nl = noise_pseudo_cl(native, analysis_mask, config.landscape, config.lmax)
+            np.save(manager.get_path_to_nl_native_contrib(id_sim), nl)
 
 
 def main():

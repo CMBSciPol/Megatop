@@ -382,6 +382,19 @@ class CompSepConfig(StrictModel):
     minimize_options: _MinimizeOptions = Field(default_factory=_MinimizeOptions)
     passband_int: bool = False
 
+    reconstruction: Literal["common_beam", "native_beams", "per_ell_weights"] = "common_beam"
+    """How component maps are made once the spectral parameters are fitted (always on common-beam
+    maps); see `megatop.utils.reconstruction`."""
+    per_ell_output_beam: float = Field(default=30.0, gt=0)
+    """FWHM in arcmin of the component maps, for `reconstruction: per_ell_weights`."""
+
+    @model_validator(mode="after")
+    def reconstruction_requires_pixel_compsep(self):
+        if self.reconstruction != "common_beam" and self.use_harmonic_compsep:
+            msg = f"reconstruction='{self.reconstruction}' requires use_harmonic_compsep=False."
+            raise ValueError(msg)
+        return self
+
     def get_minimize_options_as_dict(self) -> dict[str, Any]:
         """Return the minimize options as a dictionary.
 

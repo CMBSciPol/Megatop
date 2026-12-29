@@ -12,6 +12,7 @@ from megatop import Config, DataManager
 from megatop.utils import Timer, logger, mask, passband
 from megatop.utils.compsep import set_alm_tozero_below_lmin
 from megatop.utils.mpi import get_world
+from megatop.utils.reconstruction import prepare_reconstruction, reconstruct_components
 
 
 def get_and_format_inv_Nl(manager: DataManager, config: Config):
@@ -305,6 +306,13 @@ def compsep_and_save(config: Config, manager: DataManager, id_sim: int | None = 
             res = harmonic_comp_sep_interface(manager, config, id_sim=id_sim)
         else:
             res = weighted_comp_sep(manager, config, id_sim=id_sim)
+    if config.parametric_sep_pars.reconstruction != "common_beam":
+        with Timer("reconstruction"):
+            prepare_reconstruction(config, manager, res)
+            native = np.load(manager.get_path_to_native(id_sim))
+            binary_mask = config.landscape.read_map(manager.path_to_binary_mask)
+            comp_maps = reconstruct_components(config, res, native)
+            res.s = mask.apply_binary_mask(comp_maps, binary_mask, unseen=True)
     save_compsep_results(manager, config, res, id_sim=id_sim)
     return id_sim
 

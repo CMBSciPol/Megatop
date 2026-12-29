@@ -57,6 +57,11 @@ def aggregate_noise_cov(manager: DataManager, config: Config) -> None:
         np.save(manager.path_to_nl_noisecov_unbinned, nl_unbinned_acc / int_n_sim)
         logger.info(f"Saved harmonic nl covariance to {manager.path_to_nl_noisecov}")
 
+    if config.parametric_sep_pars.reconstruction == "per_ell_weights":
+        nl = [np.load(manager.get_path_to_nl_native_contrib(i)) for i in _iter_realisations(n_sim)]
+        np.save(manager.path_to_nl_native, np.mean(nl, axis=0))
+        logger.info(f"Saved native-resolution noise spectra to {manager.path_to_nl_native}")
+
     logger.info("\n\nNoise covariance matrix computation step completed successfully.\n\n")
 
 

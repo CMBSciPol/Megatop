@@ -13,6 +13,7 @@ from megatop.utils.binning import load_nmt_binning
 from megatop.utils.mask import apply_binary_mask
 from megatop.utils.mpi import get_world
 from megatop.utils.preproc import common_beam_and_nside, masked_alms, read_input_maps
+from megatop.utils.reconstruction import save_native
 
 
 def homemade_unbin_cell(binned_cell, nmt_bins):
@@ -27,9 +28,7 @@ def homemade_unbin_cell(binned_cell, nmt_bins):
     return unbinned_cell
 
 
-def preprocess_map(
-    manager: DataManager, config: Config, id_sim: int | None = None, mask_output=True
-):
+def load_input_maps(manager: DataManager, config: Config, id_sim: int | None = None):
     input_maps = read_input_maps(manager.get_maps_filenames(id_sim), config.landscape)
 
     for i, map_set in enumerate(config.map_sets):
@@ -39,6 +38,13 @@ def preprocess_map(
                 f"to external sky map for {map_set.name}"
             )
             input_maps[i] = map_set.external_sky_map.correction * input_maps[i]
+    return input_maps
+
+
+def preprocess_map(
+    manager: DataManager, config: Config, id_sim: int | None = None, mask_output=True
+):
+    input_maps = load_input_maps(manager, config, id_sim)
 
     logger.info(
         f"Input maps have shapes: {[input_maps[i].shape for i in range(len(config.frequencies))]}"
@@ -183,6 +189,9 @@ def preproc_and_save(config: Config, manager: DataManager, id_sim: int | None = 
         save_preprocessed_alms(manager, convolved_output[1], id_sim=id_sim)
     else:
         save_preprocessed_maps(manager, convolved_output, id_sim=id_sim)
+    if config.parametric_sep_pars.reconstruction != "common_beam":
+        input_maps = load_input_maps(manager, config, id_sim)
+        save_native(config, manager.get_path_to_native(id_sim), input_maps)
     return id_sim
 
 

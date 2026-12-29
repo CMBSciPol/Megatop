@@ -59,6 +59,23 @@ def load_bl(filename: Path, lmax: int, key: str = "B_l") -> npt.NDArray:
     return bl / bl[0, 0]
 
 
+def get_effective_beam(
+    config: Config, manager: DataManager, id_sim: int | None = None
+) -> npt.NDArray:
+    """Polarization beam of the CMB map after component separation, shape ``(lmax+1,)``.
+
+    With ``reconstruction: native_beams`` it depends on the component separation weights, so it
+    is read from the results of ``id_sim``.
+    """
+    pars = config.parametric_sep_pars
+    if pars.reconstruction == "native_beams":
+        with np.load(manager.get_path_to_compsep_results(id_sim), allow_pickle=True) as results:
+            return results["effective_beam"]
+    if pars.reconstruction == "per_ell_weights":
+        return gaussian_bl(pars.per_ell_output_beam, config.lmax)[1]
+    return gaussian_bl(config.pre_proc_pars.common_beam_correction, config.lmax)[1]
+
+
 def get_bls(config: Config, manager: DataManager, lmax: int) -> npt.NDArray:
     """Beam of every map set, shape ``(n_freq, 2, lmax+1)`` (temperature, polarization).
 

@@ -6,7 +6,7 @@ import numpy as np
 
 from megatop import Config, DataManager
 from megatop.utils import Timer, logger, mask
-from megatop.utils.beam import gaussian_bl
+from megatop.utils.beam import get_effective_beam
 from megatop.utils.binning import load_nmt_binning
 from megatop.utils.mpi import get_world
 from megatop.utils.spectra import (
@@ -26,9 +26,8 @@ def spectra_estimation(manager: DataManager, config: Config, id_sim: int):
     analysis_mask = config.landscape.read_map(manager.path_to_analysis_mask)
     binary_mask = config.landscape.read_map(manager.path_to_binary_mask).astype(bool)
 
-    # Generating effective beam: preprocessed maps (hence all components after compsep)
-    # carry the common beam and no pixel window.
-    effective_beam_CMB = gaussian_bl(config.pre_proc_pars.common_beam_correction, config.lmax)[1]
+    # Component maps carry no pixel window, their beam depends on the reconstruction.
+    effective_beam_CMB = get_effective_beam(config, manager, id_sim)
     # effective_beam_CMB = np.ones_like(effective_beam_CMB)  # No beam for now
     # TODO: deconvolve the beam by hand, namaster implementation is not well tested / supported, although no clear sign of issues for now...
 

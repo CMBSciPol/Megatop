@@ -358,6 +358,22 @@ class DataManager:
         fname = self.path_to_covar / fname
         return fname.with_suffix(".npy")
 
+    @property
+    def _native_kind(self) -> str:
+        per_ell = self._config.parametric_sep_pars.reconstruction == "per_ell_weights"
+        return "alms" if per_ell else "maps"
+
+    def get_path_to_native(self, id_sim: int | None = None) -> Path:
+        """Native-resolution frequency maps (or alms, for `reconstruction: per_ell_weights`)."""
+        return self.get_path_to_preprocessed_maps(id_sim).with_name(
+            f"freq_{self._native_kind}_native.npy"
+        )
+
+    def get_path_to_native_noise(self, id_sim: int | None = None) -> Path:
+        """Same as `get_path_to_native`, for a noise realisation."""
+        tag = "" if id_sim is None else f"_{_sim_tag(id_sim)}"
+        return self.path_to_covar / f"noise_{self._native_kind}_native{tag}.npy"
+
     def get_path_to_noise_maps_sub(self, id_sim: int) -> Path:
         return self.path_to_noise_maps / _sim_tag(id_sim)
 
@@ -439,6 +455,15 @@ class DataManager:
         if id_sim is not None:
             fname += f"_{_sim_tag(id_sim)}"
         return (self.path_to_covar / fname).with_suffix(".npy")
+
+    @property
+    def path_to_nl_native(self) -> Path:
+        """Noise spectra of the native-resolution maps (`reconstruction: per_ell_weights`)."""
+        return self.path_to_covar / "nl_native.npy"
+
+    def get_path_to_nl_native_contrib(self, id_sim: int | None = None) -> Path:
+        tag = "" if id_sim is None else f"_{_sim_tag(id_sim)}"
+        return self.path_to_covar / f"nl_native_contrib{tag}.npy"
 
     @property
     def path_to_effectiv_bins_harmonic_compsep(self) -> Path:
@@ -538,7 +563,10 @@ class DataManager:
     def outputs_preproc(self, id_sim: int | None = None) -> list[Path]:
         if self._config.parametric_sep_pars.use_harmonic_compsep:
             return [self.get_path_to_preprocessed_alms(id_sim)]
-        return [self.get_path_to_preprocessed_maps(id_sim)]
+        outputs = [self.get_path_to_preprocessed_maps(id_sim)]
+        if self._config.parametric_sep_pars.reconstruction != "common_beam":
+            outputs.append(self.get_path_to_native(id_sim))
+        return outputs
 
     def inputs_noise_preproc(self, id_sim: int | None = None) -> list[Path]:
         inputs = [
@@ -558,6 +586,10 @@ class DataManager:
                 self.get_path_to_nl_noisecov_contrib(id_sim),
                 self.get_path_to_nl_noisecov_contrib_unbinned(id_sim),
             ]
+        if self._config.parametric_sep_pars.reconstruction != "common_beam":
+            outputs.append(self.get_path_to_native_noise(id_sim))
+        if self._config.parametric_sep_pars.reconstruction == "per_ell_weights":
+            outputs.append(self.get_path_to_nl_native_contrib(id_sim))
         return outputs
 
     def inputs_noisecov(self) -> list[Path]:
@@ -573,6 +605,8 @@ class DataManager:
         outputs = [self.path_to_pixel_noisecov]
         if self._config.parametric_sep_pars.use_harmonic_compsep:
             outputs += [self.path_to_nl_noisecov, self.path_to_nl_noisecov_unbinned]
+        if self._config.parametric_sep_pars.reconstruction == "per_ell_weights":
+            outputs.append(self.path_to_nl_native)
         return outputs
 
     def inputs_compsep(self, id_sim: int | None = None) -> list[Path]:
@@ -582,12 +616,17 @@ class DataManager:
         else:
             preproc_input = self.get_path_to_preprocessed_maps(id_sim)
             noisecov_inputs = [self.path_to_pixel_noisecov]
-        return [
+        inputs = [
             preproc_input,
             self.path_to_binary_mask,
             self.path_to_analysis_mask,
             *noisecov_inputs,
         ]
+        if self._config.parametric_sep_pars.reconstruction != "common_beam":
+            inputs.append(self.get_path_to_native(id_sim))
+        if self._config.parametric_sep_pars.reconstruction == "per_ell_weights":
+            inputs.append(self.path_to_nl_native)
+        return inputs
 
     def outputs_compsep(self, id_sim: int | None = None) -> list[Path]:
         outputs = [
@@ -608,6 +647,8 @@ class DataManager:
         if self._config.pre_proc_pars.correct_for_TF:
             inputs.append(self.get_path_to_compsep_results(id_sim))
             inputs.extend(p for p in self.get_TF_filenames() if p is not None)
+        elif self._config.parametric_sep_pars.reconstruction == "native_beams":
+            inputs.append(self.get_path_to_compsep_results(id_sim))  # for the effective beam
         return inputs
 
     def outputs_map2cl(self, id_sim: int | None = None) -> list[Path]:
@@ -615,7 +656,11 @@ class DataManager:
 
     def inputs_noisespectra(self, id_sim: int | None = None) -> list[Path]:
         n_sim_noise = self._config.noise_sim_pars.n_sim
-        noise_inputs = [self.get_path_to_preprocessed_noise_maps(i) for i in range(n_sim_noise)]
+        if self._config.parametric_sep_pars.reconstruction == "common_beam":
+            get_path_to_noise = self.get_path_to_preprocessed_noise_maps
+        else:
+            get_path_to_noise = self.get_path_to_native_noise
+        noise_inputs = [get_path_to_noise(i) for i in range(n_sim_noise)]
         return [
             self.get_path_to_compsep_results(id_sim),
             self.path_to_analysis_mask,

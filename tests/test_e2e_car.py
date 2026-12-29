@@ -39,7 +39,7 @@ RNG = np.random.default_rng(0)
 SO_HITMAP_FIXTURE = Path(__file__).parent / "data" / "norm_nHits_SA_35FOV_ns0064.fits"
 
 
-def _make_car_config(tmp_path):
+def _make_car_config(tmp_path, reconstruction):
     # CAR patch inside the SO south survey footprint (dec -55..-25, ra -30..30 deg).
     shape, wcs = enmap.geometry(
         pos=np.array([[-55.0, -30.0], [-25.0, 30.0]]) * utils.degree,
@@ -57,6 +57,7 @@ def _make_car_config(tmp_path):
     base["map_sim_pars"]["n_sim"] = 1
     base["noise_sim_pars"]["n_sim"] = 1
     base["map2cl_pars"]["delta_ell"] = 30
+    base["parametric_sep_pars"]["reconstruction"] = reconstruction
     # Keep the MCMC cheap; only r and A_lens are free here.
     base["cl2r_pars"]["n_walkers"] = 8
     base["cl2r_pars"]["n_steps"] = 30
@@ -69,11 +70,12 @@ def _make_car_config(tmp_path):
 
 
 @pytest.mark.usefixtures("fake_pysm_sky")
-def test_car_pipeline_end_to_end(tmp_path, mocker):
+@pytest.mark.parametrize("reconstruction", ["common_beam", "native_beams", "per_ell_weights"])
+def test_car_pipeline_end_to_end(tmp_path, mocker, reconstruction):
     # Offline SO nominal hitmap (read at call time inside mask.get_nhits).
     mocker.patch.object(mask, "SO_NOMINAL_HITMAP_PATH", str(SO_HITMAP_FIXTURE))
 
-    config, shape = _make_car_config(tmp_path)
+    config, shape = _make_car_config(tmp_path, reconstruction)
     ny, nx = shape[-2:]
     manager = DataManager(config)
     manager.create_output_dirs(config.map_sim_pars.n_sim, config.noise_sim_pars.n_sim)
@@ -94,6 +96,8 @@ def test_car_pipeline_end_to_end(tmp_path, mocker):
     noise_preprocesser.noise_preprocess_realisation(config, manager, 0)
     pixel_noisecov_estimater.aggregate_noise_cov(manager, config)
 
+    for out in [*manager.outputs_noise_preproc(0), *manager.outputs_noisecov()]:
+        assert out.exists(), f"missing noise output {out}"
     noisecov = np.load(manager.path_to_pixel_noisecov)
     assert noisecov.shape == (len(config.frequencies), 3, ny, nx)
 
@@ -104,13 +108,15 @@ def test_car_pipeline_end_to_end(tmp_path, mocker):
     preproc_maps = np.load(manager.get_path_to_preprocessed_maps(0))
     assert preproc_maps.shape == (len(config.frequencies), 3, ny, nx)
 
+    for path in manager.inputs_compsep(0):
+        assert path.exists(), f"missing compsep input {path}"
     parametric_separater.compsep_and_save(config, manager, id_sim=0)
     comp_maps = np.load(manager.get_path_to_components_maps(0))
     # (ncomp, QU, ny, nx) — pixel geometry restored after the flat compsep algebra.
     assert comp_maps.shape[-2:] == (ny, nx)
 
     map_to_cler.map2cl_and_save(config, manager, id_sim=0)
-    workspace, beam = noise_spectra_estimater.init_workspace(config, manager)
+    workspace, beam = noise_spectra_estimater.init_workspace(config, manager, 0)
     noise_spectra_estimater.noise_spectra_estimator(config, manager, workspace, beam, 0)
 
     spectra = np.load(manager.get_path_to_spectra_cross_components(0))
