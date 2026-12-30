@@ -66,7 +66,10 @@ def preprocess_map(
             )
             logger.info(f"Pre-processed maps have shape: {freq_maps_convolved.shape}")
         else:
-            freq_maps_convolved = np.array(input_maps, dtype="float64")
+            # pas de beam commun : on band-limite quand même à lmax, comme le bruit
+            freq_maps_convolved = bandlimit_maps(
+                nside=config.nside, freq_maps=input_maps, lmax=config.lmax
+            )
 
     if not use_harmonic:
         if mask_output:

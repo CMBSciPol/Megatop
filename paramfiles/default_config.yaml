@@ -32,8 +32,8 @@ map_sets:
   nhits_map_path: SO_nominal 
   beam: 30.
   #beam: 0.0
-  #angles_central_value_degrees : 0.0
-  #angles_uncertainty_degrees : 0.1
+  angles_central_value_degrees : 0.0
+  angles_uncertainty_degrees : 0.1
   
 - exp_tag: SO-SAT
   file_prefix: ''
@@ -41,8 +41,8 @@ map_sets:
   nhits_map_path: SO_nominal 
   beam: 17.
   #beam: 0.0
-  #angles_central_value_degrees : 0.0
-  #angles_uncertainty_degrees : 0.1
+  angles_central_value_degrees : 0.0
+  angles_uncertainty_degrees : 0.1
 
 - exp_tag: SO-SAT
   file_prefix: ''
@@ -50,8 +50,8 @@ map_sets:
   nhits_map_path: SO_nominal 
   beam: 11.
   #beam: 0.0
-  #angles_central_value_degrees : 0.0
-  #angles_uncertainty_degrees : 0.1
+  angles_central_value_degrees : 0.0
+  angles_uncertainty_degrees : 0.1
   
 - exp_tag: SO-SAT
   file_prefix: ''
@@ -59,15 +59,15 @@ map_sets:
   nhits_map_path: SO_nominal 
   beam: 9.
   #beam: 0.0
-  #angles_central_value_degrees : 0.0
-  #angles_uncertainty_degrees : 0.1
+  angles_central_value_degrees : 0.0
+  angles_uncertainty_degrees : 0.1
 
 map_sim_pars:
   A_lens: 1
   cmb_seed: 1
   cmb_sim_no_pysm: true
   filter_sims: false
-  n_sim: 100
+  n_sim: 1
   r_input: 0.0
   Birefringence: 0.0
   single_cmb: false
@@ -76,15 +76,15 @@ map_sim_pars:
   TF_power_law_delta_ell: 1
   TF_power_law_index: 2.0
   passband_int: false
-  bandpass_function: use_tophat
-  tophat_width: 0.3
-  use_miscalibration: True
-  HWP: True
-  HWP_correct_offset: True   # retire la rotation φ_c (angle)
-  HWP_correct_gain: True
+  #bandpass_function: use_tophat
+  #tophat_width: 0.3
+  use_miscalibration: False
+  HWP: False
+  HWP_correct_offset: False  # retire la rotation φ_c (angle)
+  HWP_correct_gain: False
   sky_model:
-  - d1
-  - s1
+  - d0
+  - s0
 
 masks_pars:
   analysis_mask_name: common_analysis_mask
@@ -107,10 +107,11 @@ masks_pars:
 
 noise_cov_pars:
   save_preprocessed_noise_maps: true
-  degraded_nside: 64
+  #degraded_nside: 64
 noise_sim_pars:
-  include_nhits: true
-  n_sim: 200
+  include_nhits: True
+  n_sim: 100
+  DEBUG_save_TRUEnoise_simulations: False
   experiments: 
     SO-SAT:
       usev3p1: True
@@ -164,7 +165,7 @@ parametric_sep_pars:
   harmonic_lmin: 30
   include_synchrotron: true
   megabuster_options:
-    max_steps_CG: 25
+    max_steps_CG: 75
     tol_CG: 1.0e-8
     use_preconditioner_diag: False
     use_preconditioner_pinv: False
@@ -182,10 +183,10 @@ parametric_sep_pars:
     eps: 1.0e-16
     ftol: 1.0e-16
     gtol: 1.0e-16
-    maxiter: 200
+    maxiter: 100
   minimize_tol: 1.0e-25
   passband_int: False
-  use_bandpass: True
+  use_bandpass: False
   tophat_width: 0.3
   use_harmonic_compsep: False
   use_megabuster: True
@@ -244,6 +245,7 @@ plot_pars:
   lmin_plot: 30
 pre_proc_pars:
   DEBUGskippreproc: False
+  use_real_beams: true
   common_beam_correction: 100.
   #common_beam_correction: 0.
   correct_for_TF: false

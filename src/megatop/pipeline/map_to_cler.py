@@ -17,6 +17,47 @@ from megatop.utils.spectra import (
     limit_namaster_output,
 )
 
+
+# ---------------------------------------------------------------------------
+# Masque des spectres : MÊMES réglages dans map_to_cler.py, noise_spectra_estimater.py
+# et noise_spectra_plotter.py (à modifier ensemble).
+#   tight_mask = False -> masque d'analyse joint (apodisé, pondéré par les hits)
+#   tight_mask = True  -> masque binaire (union des expériences) érodé de tight_erosion_deg,
+#                         puis apodisé vers l'intérieur sur tight_apod_deg (apod_type de la config).
+# ---------------------------------------------------------------------------
+tight_mask = True
+tight_erosion_deg = 0.0   # largeur (deg) retirée à partir du bord du masque binaire
+tight_apod_deg = 5.0      # rayon d'apodisation (deg) du masque érodé, vers l'intérieur
+
+
+def get_analysis_mask(manager, config):
+    if not tight_mask:
+        return hp.read_map(manager.path_to_joint_analysis_mask)
+    import pymaster as nmt
+    from scipy.spatial import cKDTree
+    nside = config.nside
+    binary = np.zeros(hp.nside2npix(nside), dtype=bool)
+    for exp in set(m.exp_tag for m in config.map_sets):
+        binary |= hp.read_map(manager.path_to_binary_mask(exp)).astype(bool)
+    # pixels du bord : dans le masque, avec au moins un voisin dehors
+    neigh = hp.get_all_neighbours(nside, np.arange(binary.size))
+    outside_neigh = np.any(np.where(neigh >= 0, ~binary[neigh], False), axis=0)
+    edge = np.where(binary & outside_neigh)[0]
+    # érosion : distance de chaque pixel au pixel de bord le plus proche
+    inside = np.where(binary)[0]
+    chord, _ = cKDTree(np.array(hp.pix2vec(nside, edge)).T).query(np.array(hp.pix2vec(nside, inside)).T)
+    dist = 2 * np.arcsin(np.clip(chord / 2, 0.0, 1.0))
+    tight = np.zeros_like(binary)
+    tight[inside[dist >= np.radians(tight_erosion_deg)]] = True
+    if not tight.any():
+        raise RuntimeError(f"tight_mask : plus aucun pixel après érosion de {tight_erosion_deg} deg "
+                           f"(distance max au bord = {np.degrees(dist.max()):.1f} deg)")
+    apod = nmt.mask_apodization(tight.astype(np.float64), tight_apod_deg,
+                                apotype=config.masks_pars.apod_type)
+    logger.info(f"tight_mask : f_sky binaire {binary.mean():.4f} -> érodé {tight.mean():.4f} "
+                f"-> apodisé {apod.mean():.4f} (érosion {tight_erosion_deg} deg, apod {tight_apod_deg} deg)")
+    return apod
+
 def spectra_estimation(manager: DataManager, config: Config, id_sim: int):
     with Timer("load-component-maps"):
         comp_maps = np.load(manager.get_path_to_components_maps(id_sim))
@@ -39,7 +80,7 @@ def spectra_estimation(manager: DataManager, config: Config, id_sim: int):
     #            analysis_mask_prox, binary_mask, apod_radius_deg=apod_radius, apod_type=apod_type
     #        )
     
-    analysis_mask = hp.read_map(manager.path_to_joint_analysis_mask)
+    analysis_mask = get_analysis_mask(manager, config)
 
     # Generating effective beam
     # TODO: If input maps are used instead of preprocessed ones, the effective beam after compsep must be computed.
@@ -47,7 +88,9 @@ def spectra_estimation(manager: DataManager, config: Config, id_sim: int):
     #print('Use real beams ?', config.pre_proc_pars.use_real_beam)
 
     #use_beam = config.parametric_sep_pars.megabuster_options.use_beam_operator
-    use_beam = False
+    # Avec beam operator (use_real_beams) : la sortie compsep n'a pas le beam commun -> fenêtre de pixel seule.
+    # Sans beam operator : les cartes préprocessées sont au beam commun -> NaMaster déconvolue beam commun x pixwin.
+    use_beam = config.pre_proc_pars.use_real_beams
 
     if use_beam:
     #if config.pre_proc_pars.use_real_beams:
@@ -151,6 +194,38 @@ def spectra_estimation(manager: DataManager, config: Config, id_sim: int):
             purify_e=config.map2cl_pars.purify_e,
             inverse_effective_transfer_function=inverse_normalized_Cl_effective_TF,
         )
+
+        # --- CMB x CMB : déconvolution du beam cible effectif (spaghetti) de la compsep ---
+        # Le CMB sortie compsep est lissé par B_cmb(l) (target_beam_effective.npy, écrit par compsep.py).
+        # Workspace dédié dont le beam vaut B_cmb(l) x fenêtre de pixel : NaMaster déconvolue exactement, l par l.
+        # Les autres spectres (Dust, Synch, croisés) restent déconvolués de la seule fenêtre de pixel.
+        tb_path = manager.path_to_spectra_plots / "target_beam_effective.npy"
+        if use_beam and tb_path.exists():
+            b_cmb = np.load(tb_path)[0][: config.lmax + 1]
+            beam_cmb = b_cmb * get_common_wpix(config.nside, config.lmax)
+            logger.info(f"CMBxCMB déconvolué du beam cible effectif lu dans {tb_path}")
+            workspace_cmb = initialize_nmt_workspace(
+                nmt_bins=nmt_bins,
+                analysis_mask=analysis_mask,
+                beam=beam_cmb,
+                purify_e=config.map2cl_pars.purify_e,
+                purify_b=config.map2cl_pars.purify_b,
+                n_iter=config.map2cl_pars.n_iter_namaster,
+                lmax=config.lmax,
+            )
+            cls_cmb = compute_auto_cross_cl_from_maps_dict(
+                maps_dict={"CMB": comp_maps[0]},
+                analysis_mask=analysis_mask,
+                workspace=workspace_cmb,
+                beam=beam_cmb,
+                n_iter=config.map2cl_pars.n_iter_namaster,
+                lmax=config.lmax,
+                purify_b=config.map2cl_pars.purify_b,
+                purify_e=config.map2cl_pars.purify_e,
+            )
+            all_Cls["CMBxCMB"] = cls_cmb["CMBxCMB"]
+        elif use_beam:
+            logger.warning(f"{tb_path} absent : CMBxCMB non déconvolué du beam cible")
 
     # Limiting the output to the desired l range
     bin_index_lminlmax = np.load(manager.path_to_binning, allow_pickle=True)["bin_index_lminlmax"]

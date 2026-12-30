@@ -1,4 +1,5 @@
 import argparse
+import os
 from pathlib import Path
 from typing import get_args
 from urllib.error import URLError

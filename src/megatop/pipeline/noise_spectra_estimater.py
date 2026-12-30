@@ -31,6 +31,47 @@ from megatop.utils.spectra import (  # noqa: E402
 )
 from megatop.utils.utils import MemoryUsage  # noqa: E402
 
+
+# ---------------------------------------------------------------------------
+# Masque des spectres : MÊMES réglages dans map_to_cler.py, noise_spectra_estimater.py
+# et noise_spectra_plotter.py (à modifier ensemble).
+#   tight_mask = False -> masque d'analyse joint (apodisé, pondéré par les hits)
+#   tight_mask = True  -> masque binaire (union des expériences) érodé de tight_erosion_deg,
+#                         puis apodisé vers l'intérieur sur tight_apod_deg (apod_type de la config).
+# ---------------------------------------------------------------------------
+tight_mask = True
+tight_erosion_deg = 0.0   # largeur (deg) retirée à partir du bord du masque binaire
+tight_apod_deg = 5.0      # rayon d'apodisation (deg) du masque érodé, vers l'intérieur
+
+
+def get_analysis_mask(manager, config):
+    if not tight_mask:
+        return hp.read_map(manager.path_to_joint_analysis_mask)
+    import pymaster as nmt
+    from scipy.spatial import cKDTree
+    nside = config.nside
+    binary = np.zeros(hp.nside2npix(nside), dtype=bool)
+    for exp in set(m.exp_tag for m in config.map_sets):
+        binary |= hp.read_map(manager.path_to_binary_mask(exp)).astype(bool)
+    # pixels du bord : dans le masque, avec au moins un voisin dehors
+    neigh = hp.get_all_neighbours(nside, np.arange(binary.size))
+    outside_neigh = np.any(np.where(neigh >= 0, ~binary[neigh], False), axis=0)
+    edge = np.where(binary & outside_neigh)[0]
+    # érosion : distance de chaque pixel au pixel de bord le plus proche
+    inside = np.where(binary)[0]
+    chord, _ = cKDTree(np.array(hp.pix2vec(nside, edge)).T).query(np.array(hp.pix2vec(nside, inside)).T)
+    dist = 2 * np.arcsin(np.clip(chord / 2, 0.0, 1.0))
+    tight = np.zeros_like(binary)
+    tight[inside[dist >= np.radians(tight_erosion_deg)]] = True
+    if not tight.any():
+        raise RuntimeError(f"tight_mask : plus aucun pixel après érosion de {tight_erosion_deg} deg "
+                           f"(distance max au bord = {np.degrees(dist.max()):.1f} deg)")
+    apod = nmt.mask_apodization(tight.astype(np.float64), tight_apod_deg,
+                                apotype=config.masks_pars.apod_type)
+    logger.info(f"tight_mask : f_sky binaire {binary.mean():.4f} -> érodé {tight.mean():.4f} "
+                f"-> apodisé {apod.mean():.4f} (érosion {tight_erosion_deg} deg, apod {tight_apod_deg} deg)")
+    return apod
+
 # ---------------------------------------------------------------------------
 # Workspace NaMaster : calculé une seule fois (rang 0), écrit sur disque,
 # relu par chaque processus fille (un NmtWorkspace n'est pas picklable).
@@ -38,8 +79,8 @@ from megatop.utils.utils import MemoryUsage  # noqa: E402
 def init_workspace(config: Config, manager: DataManager):
     nmt_bins = load_nmt_binning(manager)
 
-    # use_beam = config.parametric_sep_pars.megabuster_options.use_beam_operator
-    use_beam = False
+    # Même choix que map_to_cl : avec beam operator, fenêtre de pixel seule ; sans, beam commun x pixwin.
+    use_beam = config.pre_proc_pars.use_real_beams
 
     if use_beam:
         effective_beam_CMB = get_common_wpix(config.nside, config.lmax)
@@ -52,7 +93,7 @@ def init_workspace(config: Config, manager: DataManager):
             "If you want to use the effective beam for the other components, please update the code"
         )
 
-    analysis_mask = hp.read_map(manager.path_to_joint_analysis_mask)
+    analysis_mask = get_analysis_mask(manager, config)
 
     with Timer("init-namaster-workspace"):
         workspace = initialize_nmt_workspace(
@@ -101,7 +142,7 @@ def run_isolated(func, *args, poll_seconds: float = 5.0):
     # le monde MPI du parent (blocage silencieux sous mpirun).
     env_backup = os.environ.copy()
     for key in list(os.environ):
-        if key.startswith(("OMPI_", "PMIX_", "PMI_")):
+        if key.startswith(("OMPI_", "PMIX_", "PMI_", "SLURM_")):
             del os.environ[key]
     try:
         q = ctx.Queue()
@@ -143,6 +184,7 @@ def _compute_noise_sum(
     effective_beam_CMB,
     id_sim_sky: int | None,
     realisations: list[int],
+    start_noise: int = 0,
 ):
     workspace_nmt = _load_workspace(workspace_path)
 
@@ -158,7 +200,7 @@ def _compute_noise_sum(
     for exp in experiments:
         binary_mask |= binary_mask_per_exp[exp].astype(bool)
 
-    analysis_mask = hp.read_map(manager.path_to_joint_analysis_mask)
+    analysis_mask = get_analysis_mask(manager, config)
     nmt_bins = load_nmt_binning(manager)
 
     if config.parametric_sep_pars.use_megabuster:
@@ -303,10 +345,41 @@ def _compute_noise_sum(
 
     sum_noise_spectra = {}
 
+    # Noise_CMB x Noise_CMB : déconvolué du beam cible effectif (spaghetti) de la compsep,
+    # exactement comme CMBxCMB dans map_to_cl. Workspace construit au premier passage
+    # (target_beam_effective.npy est écrit par compsep.py).
+    tb_path = manager.path_to_spectra_plots / "target_beam_effective.npy"
+    workspace_cmb, beam_cmb = None, None
+
+    # Chaque réalisation calculée est sauvée (et écrase l'ancienne) dès qu'elle est finie.
+    # Reprise EXPLICITE avec --start_noise N : les réalisations < N sont relues sur disque
+    # (celles du run interrompu), les réalisations >= N sont recalculées. Sans --start_noise, tout est recalculé.
+    real_dir = Path(manager.get_path_to_noise_spectra(id_sim_sky)) / "realisations"
+    real_dir.mkdir(parents=True, exist_ok=True)
+
     for id_realisation in realisations:
         MemoryUsage(f"sim {id_sim_sky} / real {id_realisation} ")
         id_real = None if n_sim_noise is None else id_realisation
         logger.info(f"id_realisation = {id_real}")
+
+        if config.noise_sim_pars.DEBUG_save_TRUEnoise_simulations:
+            # vrai bruit : fichier à part, n'écrase pas la réalisation simulée 0000
+            fname_real = real_dir / "noise_Cls_TRUE.npz"
+        else:
+            fname_real = real_dir / f"noise_Cls_real{int(id_realisation):04d}.npz"
+        if id_realisation < start_noise:
+            if not fname_real.exists():
+                raise FileNotFoundError(
+                    f"--start_noise {start_noise} : la réalisation {id_realisation} n'a pas été sauvée ({fname_real})"
+                )
+            with np.load(fname_real) as f:
+                for key in f.files:
+                    val = np.asarray(f[key])
+                    if key not in sum_noise_spectra:
+                        sum_noise_spectra[key] = np.zeros_like(val)
+                    sum_noise_spectra[key] += val
+            logger.info(f"Réalisation {id_realisation} < start_noise : relue dans {fname_real}")
+            continue
 
         if config.noise_sim_pars.DEBUG_save_TRUEnoise_simulations:
             path_true_preproc_noise_maps = manager.get_path_to_preprocessed_TRUE_noise_maps(
@@ -314,7 +387,13 @@ def _compute_noise_sum(
             )
             logger.info(f"Loading TRUE noise simulations from {path_true_preproc_noise_maps}")
             noise_freq_maps_preprocessed = np.load(path_true_preproc_noise_maps)
-            real_noise_freq_maps_preprocessed = None
+            if config.pre_proc_pars.use_real_beams:
+                from megatop.pipeline.noise_preprocesser import get_path_to_real_preprocessed_TRUE_noise_maps
+                path_real_true = get_path_to_real_preprocessed_TRUE_noise_maps(manager, id_sim_sky)
+                logger.info(f"Loading real TRUE noise simulations from {path_real_true}")
+                real_noise_freq_maps_preprocessed = np.load(path_real_true)
+            else:
+                real_noise_freq_maps_preprocessed = None
         else:
             logger.info("Loading pre-processed noise maps")
             noise_freq_maps_preprocessed = np.load(
@@ -389,7 +468,8 @@ def _compute_noise_sum(
                 use_hmc=megabuster_options["use_hmc"],
                 n_warm=megabuster_options["n_warm"],
                 n_samples=megabuster_options["n_samples"],
-                use_bandpass = config.parametric_sep_pars.use_bandpass,
+                use_bandpass=config.parametric_sep_pars.use_bandpass,
+                use_hwp=config.parametric_sep_pars.use_hwp,
             )
             # Sortie JAX -> vrai tableau numpy contigu et modifiable avant NaMaster
             noise_map_post_compsep = np.array(
@@ -418,6 +498,37 @@ def _compute_noise_sum(
             inverse_effective_transfer_function=inverse_normalized_Cl_effective_TF,
         )
 
+        if workspace_cmb is None and config.pre_proc_pars.use_real_beams and tb_path.exists():
+            b_cmb = np.load(tb_path)[0][: config.lmax + 1]
+            beam_cmb = b_cmb * get_common_wpix(config.nside, config.lmax)
+            logger.info(f"Noise_CMBxNoise_CMB déconvolué du beam cible effectif lu dans {tb_path}")
+            workspace_cmb = initialize_nmt_workspace(
+                nmt_bins=nmt_bins,
+                analysis_mask=analysis_mask,
+                beam=beam_cmb,
+                purify_e=config.map2cl_pars.purify_e,
+                purify_b=config.map2cl_pars.purify_b,
+                n_iter=config.map2cl_pars.n_iter_namaster,
+                lmax=config.lmax,
+            )
+        if workspace_cmb is not None:
+            noise_Cls["Noise_CMBxNoise_CMB"] = compute_auto_cross_cl_from_maps_dict(
+                maps_dict={"Noise_CMB": noise_comp_dict["Noise_CMB"]},
+                analysis_mask=analysis_mask,
+                workspace=workspace_cmb,
+                beam=beam_cmb,
+                n_iter=config.map2cl_pars.n_iter_namaster,
+                lmax=config.lmax,
+                purify_b=config.map2cl_pars.purify_b,
+                purify_e=config.map2cl_pars.purify_e,
+            )["Noise_CMBxNoise_CMB"]
+        elif config.pre_proc_pars.use_real_beams:
+            logger.warning(f"{tb_path} absent : Noise_CMBxNoise_CMB non déconvolué du beam cible")
+
+        tmp_real = fname_real.with_name(f"{fname_real.stem}.{os.getpid()}.tmp.npz")
+        np.savez(tmp_real, **{k: np.asarray(v) for k, v in noise_Cls.items()})
+        os.replace(tmp_real, fname_real)                  # fichier complet ou absent, jamais à moitié
+
         for key, val in noise_Cls.items():
             val = np.asarray(val)
             if key not in sum_noise_spectra:
@@ -443,6 +554,8 @@ def noise_spectra_estimator(
     effective_beam_CMB,
     id_sim_sky: int | None = None,
     chunk_size: int = 10,
+    start_noise: int = 0,
+    n_noise: int | None = None,
 ):
     comm, rank, size = get_world()
     root = 0
@@ -468,7 +581,11 @@ def noise_spectra_estimator(
         # de ciel ensuite (aggregate_mean_noise_spectra).
         all_realisations = np.array([noise_pars.ids_B[id_sim_sky]])
     else:
-        all_realisations = np.arange(n_sim_noise)
+        # --n_noise N : moyenne sur les réalisations 0 à N-1 seulement
+        n_use = n_sim_noise if n_noise is None else min(n_noise, n_sim_noise)
+        all_realisations = np.arange(n_use)
+        if rank == root:
+            logger.info(f"Spectres de bruit moyennés sur les réalisations 0 à {n_use - 1} ({n_use} réalisations)")
     int_n_sim_noise = len(all_realisations)
     # La répartition se fait ICI : dans la fille, get_world() verrait size=1.
     rank_realisations = np.array_split(all_realisations, size)[rank]
@@ -490,6 +607,7 @@ def noise_spectra_estimator(
                 effective_beam_CMB,
                 id_sim_sky,
                 chunk.tolist(),
+                start_noise,
             )
             if partial_sum is None:  # résultats compsep absents
                 failed = True
@@ -644,8 +762,8 @@ def mixing_matrix_array(frequencies, params, dust_nu0=150.0, synchrotron_nu0=150
     from megabuster.mixingmatrix import create_MixingMatrixOperator
 
     n_f = len(frequencies)
-    dummy = Stokes.from_stokes(Q=jnp.zeros((n_f, 1)), U=jnp.zeros((n_f, 1)))
-    in_structure_sed = dummy.structure_for((dummy.shape[1],))
+    dummy = Stokes.from_stokes(q=jnp.zeros((n_f, 1)), u=jnp.zeros((n_f, 1)))
+    in_structure_sed = dummy.structure_for((dummy.shape[1],))   # même construction que perform_compsep
     A_op = create_MixingMatrixOperator(
         frequencies, params, in_structure_sed,
         dust_nu0=dust_nu0, synchrotron_nu0=synchrotron_nu0, patch_indices=None,
@@ -676,7 +794,7 @@ def compute_noise_nl_like_mc(
         return np.load(cache_path)
 
     workspace_nmt = _load_workspace(workspace_path)
-    analysis_mask = hp.read_map(manager.path_to_joint_analysis_mask)
+    analysis_mask = get_analysis_mask(manager, config)
 
     experiments = set(m.exp_tag for m in config.map_sets)
     binary_mask_per_exp = {exp: hp.read_map(manager.path_to_binary_mask(exp)) for exp in experiments}
@@ -737,7 +855,7 @@ def pixel_weight_kernel(config: Config, manager: DataManager, Lambda_EB: np.ndar
         else manager.path_to_pixel_noisecov
     )
     noisecov = np.load(path_cov)                                    # (n_freq, 3, npix)
-    analysis_mask = hp.read_map(manager.path_to_joint_analysis_mask)
+    analysis_mask = get_analysis_mask(manager, config)
 
     n_f = len(config.map_sets)
     inv_var = np.zeros((n_f, noisecov.shape[-1]))
@@ -787,7 +905,7 @@ def analytic_noise_spectra(
     with np.load(manager.get_path_to_compsep_results(id_sim_sky), allow_pickle=True) as f:
         x, names = f["x"], [str(n) for n in f["params"]]
     params = {n: float(v) for n, v in zip(names, x)}
-    params.setdefault("temp_dust", 20.0)
+    params.setdefault("temp_dust", 20.0)            # fixé comme dans l'appel à perform_compsep
 
     freqs = np.array(config.frequencies)
     n_f = len(freqs)
@@ -938,6 +1056,10 @@ def main():
     )
     parser.add_argument("--start_sim", type=int, default=0,
                         help="indice de la première simu de ciel à traiter")
+    parser.add_argument("--n_noise", type=int, default=None,
+                        help="nombre de réalisations de bruit à moyenner (0 à n_noise-1) ; défaut : toutes")
+    parser.add_argument("--start_noise", type=int, default=0,
+                        help="première réalisation de BRUIT à recalculer ; les précédentes sont relues sur disque")
     parser.add_argument("--analytic_only", action="store_true",
                         help="calcule seulement le bruit analytique, sans la boucle MC")
     parser.add_argument("--compare", action="store_true",
@@ -989,6 +1111,8 @@ def main():
         workspace_path=workspace_path,
         effective_beam_CMB=effective_beam_CMB,
         chunk_size=args.chunk_size,
+        start_noise=args.start_noise,
+        n_noise=args.n_noise,
     )
 
     if args.analytic_only:

@@ -696,6 +696,7 @@ def megabuster_comp_sep(
             n_samples = megabuster_options["n_samples"],
             use_bandpass = config.parametric_sep_pars.use_bandpass,
             use_hwp = config.parametric_sep_pars.use_hwp,
+            skip_mapmaking = True,   # on ne veut que les paramètres à degraded_nside
         )
         estimated_params = {str(name): res_low.x[i] for i, name in enumerate(res_low.params)}
         logger.info(f"Parameters estimated at nside {degraded_nside}: {estimated_params}")
@@ -714,7 +715,8 @@ def megabuster_comp_sep(
         frequencies=np.array(config.frequencies),
         invN_matrix=invN_matrix,
         real_invN_matrix=real_invN_matrix,
-        do_minimization=do_minimization_highres,
+        do_minimization = True,
+        #do_minimization=do_minimization_highres,
         binary_mask=binary_mask,
         obs_mat_operator=None,
         obsmat_operator_rhs=obsmat_operator_rhs,
@@ -743,6 +745,7 @@ def megabuster_comp_sep(
         n_samples = megabuster_options["n_samples"],
         use_bandpass = config.parametric_sep_pars.use_bandpass,
         use_hwp = config.parametric_sep_pars.use_hwp,
+        beam_minimisation = True,
     )
 
     if res_low is not None:
@@ -785,7 +788,7 @@ def megabuster_comp_sep(
             frequencies=np.array(config.frequencies),
             invN_matrix=invN_matrix,
             real_invN_matrix=real_invN_matrix,
-            do_minimization=False,
+            do_minimization=True,
             binary_mask=binary_mask,
             obs_mat_operator=None,
             obsmat_operator_rhs=obsmat_operator_rhs,
@@ -861,7 +864,7 @@ def megabuster_comp_sep(
                 frequencies=np.array(config.frequencies),
                 invN_matrix=invN_matrix,
                 real_invN_matrix=None,
-                do_minimization=False,
+                do_minimization=True,
                 binary_mask=binary_mask,
                 obs_mat_operator=None,
                 obsmat_operator_rhs=obsmat_operator_rhs,
@@ -893,6 +896,7 @@ def megabuster_comp_sep(
                 n_warm=megabuster_options["n_warm"],
                 n_samples=megabuster_options["n_samples"],
                 use_bandpass=config.parametric_sep_pars.use_bandpass,
+                use_hwp=config.parametric_sep_pars.use_hwp,
             )
         res.s_true_noise = np.array(res_noise.s, copy=True)
         del res_noise
@@ -995,18 +999,26 @@ def _child_entrypoint(args, queue, gpu_id=None):
 
 def compsep_and_save_isolated(*args, gpu_id=None):
     import os
+    import queue as _queue
     ctx = mp.get_context("spawn")
-    # Remove MPI-related env vars so the spawned child process doesn't
-    # try to join the parent's MPI world (causes a silent hang under mpirun).
+    # Remove MPI/SLURM env vars so the spawned child process doesn't
+    # try to join the parent's MPI world (causes a silent hang under mpirun/srun).
     env_backup = os.environ.copy()
     for key in list(os.environ.keys()):
-        if key.startswith(("OMPI_", "PMIX_", "PMI_")):
+        if key.startswith(("OMPI_", "PMIX_", "PMI_", "SLURM_")):
             del os.environ[key]
 
     queue = ctx.Queue()
     p = ctx.Process(target=_child_entrypoint, args=(args, queue, gpu_id))
     p.start()
-    status, payload = queue.get()
+    while True:
+        try:
+            status, payload = queue.get(timeout=30)
+            break
+        except _queue.Empty:
+            if not p.is_alive():
+                status, payload = "err", f"Le processus fille est mort sans message (exitcode={p.exitcode})"
+                break
     p.join()
 
     os.environ.clear()
